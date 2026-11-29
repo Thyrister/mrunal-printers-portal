@@ -16,4 +16,5 @@ from app.models import (  # noqa: F401
     settings,
     supplier,
     user,
+    work,
 )

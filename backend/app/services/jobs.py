@@ -33,7 +33,7 @@ from app.models.print_job import PrintJobUpdateLog
 from app.models.user import User
 from app.schemas.order import has_printing
 from app.schemas.print_job import SECTION_FIELDS, PrintJobCreate, PrintJobUpdate
-from app.services import inventory
+from app.services import inventory, work_log
 from app.services.audit import Actor, log_audit
 from app.services.locking import lock_order
 from app.services.merge import three_way_merge
@@ -367,6 +367,7 @@ async def update_job(db: AsyncSession, actor: Actor, job_id: int, data: PrintJob
     tracked = set(update_data) | set(DERIVED_QTY_FIELDS) | {"sheet_quantity", "coating_type"}
     old_snapshot = {k: get_job_field(order, k) for k in tracked}
     was_closed = {sec for sec in PRODUCTION_SECTIONS if section_status(order, sec) == "completed"}
+    stages_before = work_log.capture(order)
 
     for k in SPEC_FIRST:
         if k in update_data:
@@ -443,6 +444,7 @@ async def update_job(db: AsyncSession, actor: Actor, job_id: int, data: PrintJob
     diff = _diff_for_log(old_snapshot, new_snapshot)
     if diff:
         _write_update_log(db, order.id, actor, diff)
+    await work_log.record(db, actor, order, stages_before, work_log.capture(order), set(requested))
 
     await db.flush()
     await log_audit(

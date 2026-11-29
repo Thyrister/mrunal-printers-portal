@@ -2,8 +2,9 @@ import json
 import secrets
 import warnings
 from typing import List
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 _PLACEHOLDER_SECRETS = {"", "changeme_generate_with_openssl_rand_hex_32", "local_dev_secret_key_change_in_production"}
@@ -50,6 +51,10 @@ class Settings(BaseSettings):
     # How often the overdue-order check runs, in minutes.
     OVERDUE_CHECK_INTERVAL_MINUTES: int = 60
 
+    # Time zone the business keeps its days in. Work reports cut days, weeks,
+    # months and quarters at midnight here.
+    BUSINESS_TIMEZONE: str = "Asia/Kolkata"
+
     # Google Form order intake. URL of the Apps Script web app deployed from
     # google-forms-bridge/Code.gs, and the shared token it checks. Leave the
     # URL empty to turn the Google Form lookup off.
@@ -71,6 +76,19 @@ class Settings(BaseSettings):
             )
             self.SECRET_KEY = secrets.token_hex(32)
         return self
+
+    @field_validator("BUSINESS_TIMEZONE")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"BUSINESS_TIMEZONE {value!r} is not a known time zone") from exc
+        return value
+
+    @property
+    def business_tz(self) -> ZoneInfo:
+        return ZoneInfo(self.BUSINESS_TIMEZONE)
 
     @property
     def cors_origins(self) -> List[str]:

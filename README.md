@@ -123,7 +123,7 @@ written to the activity log.
 Permissions (each "manage" includes its "view"): dashboard, customers, orders,
 suppliers, job cards (see every / manage), inventory, financials (view / edit
 prices and payments), billing (view / issue invoices), cost calculator,
-activity logs, and cancel/delete records.
+activity logs, work reports, and cancel/delete records.
 
 Without **Financials: view** the API leaves out every price, value, tax and
 payment (they come back empty), and the screens hide them. Without
@@ -146,6 +146,41 @@ order behind a job card they may open, but not other orders.
 Upgrading: migration 039 adds `role_permissions`. Existing managers lose the
 dashboard, billing, cost calculator, activity logs and money views until an
 admin grants them back.
+
+## Work reports
+
+**Tools → Work Reports** (permission **View work reports**, admins only by
+default) shows what each person did in a day, ISO week, month or
+financial-year quarter: job cards worked on, stages completed, stages later
+reopened (rework), sheets in, net output, wastage, time per stage, sheets per
+hour, active days, office actions, and the raw material each operator recorded
+at their stage (ink, UV, film, gum, chemical, thinner). Click a person for
+their stage breakdown, material totals, jobs, day-by-day chart and every
+entry. The table can be downloaded as CSV.
+
+How it works:
+
+- **Work ledger.** Every job card save that starts, changes, completes or
+  reopens a stage adds rows to `stage_work_entries`, in the same database
+  transaction and under the same row lock as the save itself. A row records
+  who, which stage, the sheet counts and materials at that moment, and the
+  time since the stage started. Rows are never edited; they keep a copy of the
+  user's name and role.
+- **Reports read only the ledger and the activity log**, never the live job
+  cards, so they cannot slow down or block production, and the job card code
+  does not depend on reporting.
+- **Counting rules.** A completed stage counts in the period it was completed.
+  If it is reopened later, that completion becomes rework and the replacement
+  completion carries the sheets and materials, so nothing is counted twice.
+  Saves the system makes for someone (the next stage starting) are not counted
+  as their activity. Material amounts are read from the number typed ("2.5",
+  "2.5 kg"); entries without a number are shown as unreadable.
+- **Time zone.** Days are cut at midnight in `BUSINESS_TIMEZONE`
+  (default `Asia/Kolkata`).
+
+Upgrading: migration 040 creates `stage_work_entries` and fills it from the
+existing job card history (`print_job_update_log`, marked `backfill`). Stage
+times for older work are mostly unknown.
 
 ## Notes
 

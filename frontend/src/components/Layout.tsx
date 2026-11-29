@@ -19,6 +19,7 @@ import {
   CloseOutlined,
   FileTextOutlined,
   HistoryOutlined,
+  BarChartOutlined,
   CalculatorOutlined,
 } from '@ant-design/icons';
 import type { MenuProps } from 'antd';
@@ -70,6 +71,7 @@ const navSubmenus: NavSubmenu[] = [
 ];
 
 const toolItems: NavLeaf[] = [
+  { key: '/reports', icon: <BarChartOutlined />, label: 'Work Reports', permission: 'reports.view' },
   { key: '/activity-logs', icon: <HistoryOutlined />, label: 'Activity Logs', permission: 'logs.view' },
 ];
 

@@ -35,6 +35,7 @@ from app.api.activity_logs import router as activity_logs_router
 from app.api.cost_calculator import router as cost_calculator_router
 from app.api.public import router as public_router
 from app.api.google_forms import router as google_forms_router
+from app.api.reports import router as reports_router
 
 setup_logging(settings.LOG_FORMAT, settings.LOG_LEVEL)
 logger = logging.getLogger(__name__)
@@ -141,7 +142,7 @@ for router in (
     auth_router, access_router, customers_router, suppliers_router, orders_router, jobs_router,
     inventory_router, dashboard_router, settings_router, notifications_router,
     billing_router, attachments_router, activity_logs_router, cost_calculator_router,
-    public_router, google_forms_router,
+    public_router, google_forms_router, reports_router,
 ):
     app.include_router(router, prefix="/api")
 

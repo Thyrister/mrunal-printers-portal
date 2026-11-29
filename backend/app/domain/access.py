@@ -47,6 +47,8 @@ PERMISSIONS: tuple[Permission, ...] = (
     Permission("billing.manage", "Issue invoices", "Finance", "Issue invoices from sales orders."),
     Permission("costing.use", "Use the cost calculator", "Tools", "Open and use the cost calculator and its rates."),
     Permission("logs.view", "View activity logs", "Tools", "Read the audit trail of who changed what."),
+    Permission("reports.view", "View work reports", "Tools",
+               "See what each person worked on per day, week, month or quarter: stages, sheets, wastage and materials."),
     Permission("records.cancel", "Cancel and delete records", "Tools",
                "Cancel orders, jobs and invoices, remove payments, delete customers and suppliers."),
 )

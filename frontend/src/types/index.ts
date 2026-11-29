@@ -22,7 +22,7 @@ export type PermissionKey =
   | 'inventory.view' | 'inventory.manage'
   | 'financials.view' | 'financials.manage'
   | 'billing.view' | 'billing.manage'
-  | 'costing.use' | 'logs.view' | 'records.cancel';
+  | 'costing.use' | 'logs.view' | 'reports.view' | 'records.cancel';
 
 export interface PermissionInfo {
   key: PermissionKey;
