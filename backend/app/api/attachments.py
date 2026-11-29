@@ -6,23 +6,20 @@ Permissions:
 - Update/Replace (PUT): admin / super_admin only
 - Delete (DELETE):     admin / super_admin only
 """
-import os
 import uuid
 import mimetypes
-from datetime import datetime
-from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
-from fastapi.responses import FileResponse
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.config import settings
 from app.models.user import User
 from app.models.order import Order
 from app.models.order_attachment import OrderAttachment
 from app.api.deps import get_current_user, require_roles
 from app.services.audit import log_audit
+from app.services.storage import get_storage
 
 router = APIRouter(prefix="/orders/{order_id}/attachments", tags=["Order Attachments"])
 
@@ -34,12 +31,6 @@ ALLOWED_MIME_TYPES = {
     "image/gif": ("image", ".gif"),
 }
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
-
-
-def _attachment_dir(order_id: int) -> Path:
-    base = Path(settings.UPLOAD_DIR) / "orders" / str(order_id)
-    base.mkdir(parents=True, exist_ok=True)
-    return base
 
 
 def _serialize(att: OrderAttachment, uploader_name: str | None = None) -> dict:
@@ -67,7 +58,7 @@ async def _get_order_or_404(db: AsyncSession, order_id: int) -> Order:
 
 
 async def _save_upload(file: UploadFile, order_id: int) -> tuple[str, str, int, str, str]:
-    """Validate + save an upload. Returns (stored_filename, file_path, size, file_type, mime)."""
+    """Validate + save an upload. Returns (stored_filename, storage_key, size, file_type, mime)."""
     mime = file.content_type or mimetypes.guess_type(file.filename or "")[0] or ""
     if mime not in ALLOWED_MIME_TYPES:
         raise HTTPException(
@@ -83,12 +74,9 @@ async def _save_upload(file: UploadFile, order_id: int) -> tuple[str, str, int, 
         raise HTTPException(status_code=400, detail="Empty file")
 
     stored_name = f"{uuid.uuid4().hex}{ext}"
-    target_dir = _attachment_dir(order_id)
-    target_path = target_dir / stored_name
-    target_path.write_bytes(contents)
-
-    rel_path = str(target_path.relative_to(Path(settings.UPLOAD_DIR)))
-    return stored_name, rel_path, len(contents), file_type, mime
+    key = f"orders/{order_id}/{stored_name}"
+    await get_storage().save(key, contents)
+    return stored_name, key, len(contents), file_type, mime
 
 
 @router.get("")
@@ -164,14 +152,7 @@ async def download_attachment(
     if not att:
         raise HTTPException(status_code=404, detail="Attachment not found")
 
-    abs_path = Path(settings.UPLOAD_DIR) / att.file_path
-    if not abs_path.exists():
-        raise HTTPException(status_code=404, detail="File missing on disk")
-    return FileResponse(
-        path=str(abs_path),
-        media_type=att.mime_type,
-        filename=att.original_filename,
-    )
+    return await get_storage().download(att.file_path, att.mime_type, att.original_filename)
 
 
 @router.put("/{attachment_id}")
@@ -196,14 +177,7 @@ async def replace_attachment(
 
     old_values = {"original_filename": att.original_filename, "size_bytes": att.size_bytes}
 
-    # Delete old file
-    old_abs = Path(settings.UPLOAD_DIR) / att.file_path
-    try:
-        if old_abs.exists():
-            old_abs.unlink()
-    except OSError:
-        pass
-
+    old_key = att.file_path
     stored, rel_path, size, ftype, mime = await _save_upload(file, order_id)
     att.filename = stored
     att.original_filename = file.filename or stored
@@ -212,7 +186,7 @@ async def replace_attachment(
     att.mime_type = mime
     att.size_bytes = size
     att.uploaded_by = user.id
-    att.uploaded_at = datetime.utcnow()
+    att.uploaded_at = datetime.now(timezone.utc)
 
     await log_audit(
         db, "order_attachments", att.id, "UPDATE",
@@ -223,6 +197,7 @@ async def replace_attachment(
         description=f"Replaced attachment on Order #{order_id}",
     )
     await db.commit()
+    await get_storage().delete(old_key)
     await db.refresh(att)
     return _serialize(att, user.full_name)
 
@@ -246,13 +221,6 @@ async def delete_attachment(
     if not att:
         raise HTTPException(status_code=404, detail="Attachment not found")
 
-    abs_path = Path(settings.UPLOAD_DIR) / att.file_path
-    try:
-        if abs_path.exists():
-            abs_path.unlink()
-    except OSError:
-        pass
-
     await log_audit(
         db, "order_attachments", att.id, "DELETE",
         user=user, request=request,
@@ -260,6 +228,8 @@ async def delete_attachment(
         old_values={"original_filename": att.original_filename, "size_bytes": att.size_bytes},
         description=f"Deleted attachment '{att.original_filename}' from Order #{order_id}",
     )
+    key = att.file_path
     await db.delete(att)
     await db.commit()
+    await get_storage().delete(key)
     return None

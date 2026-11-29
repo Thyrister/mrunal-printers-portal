@@ -39,6 +39,10 @@ class TokenPayload(BaseModel):
     type: str = "access"
 
 
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(..., max_length=2048)
+
+
 class LoginRequest(BaseModel):
     email: str = Field(..., max_length=255)
     password: str = Field(..., max_length=128)

@@ -8,22 +8,21 @@ Permissions: the New Order page is limited to super_admin, admin and manager.
 """
 import base64
 import uuid
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.attachments import ALLOWED_MIME_TYPES, MAX_FILE_SIZE, _attachment_dir, _serialize
+from app.api.attachments import ALLOWED_MIME_TYPES, MAX_FILE_SIZE, _serialize
 from app.api.deps import require_roles
-from app.config import settings
 from app.database import get_db
 from app.models.customer import Customer
 from app.models.order import Order
 from app.models.order_attachment import OrderAttachment
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.storage import get_storage
 from app.services.google_forms import (
     GoogleFormsError,
     fetch_artwork,
@@ -137,14 +136,14 @@ async def import_artwork(
     for name, mime, contents in fetched:
         file_type, ext = ALLOWED_MIME_TYPES[mime]
         stored_name = f"{uuid.uuid4().hex}{ext}"
-        target_path = _attachment_dir(order.id) / stored_name
-        target_path.write_bytes(contents)
+        key = f"orders/{order.id}/{stored_name}"
+        await get_storage().save(key, contents)
 
         att = OrderAttachment(
             order_id=order.id,
             filename=stored_name,
             original_filename=name[:500],
-            file_path=str(target_path.relative_to(Path(settings.UPLOAD_DIR))),
+            file_path=key,
             file_type=file_type,
             mime_type=mime,
             size_bytes=len(contents),

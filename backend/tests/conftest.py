@@ -4,7 +4,9 @@ Tests run against a real PostgreSQL database named in TEST_DATABASE_URL
 (default: mrunal_test on localhost, migrated with `alembic upgrade head`).
 Every table is truncated before each test.
 """
+import inspect
 import os
+import tempfile
 from collections.abc import AsyncIterator
 
 import pytest
@@ -27,6 +29,7 @@ def _test_database_url() -> str:
 
 os.environ["DATABASE_URL"] = _test_database_url()
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-pytest-only-0123456789abcdef")
+os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="mrunal-test-uploads-")
 
 import httpx  # noqa: E402
 from sqlalchemy import text  # noqa: E402
@@ -40,7 +43,8 @@ from app.services.auth import create_access_token, hash_password  # noqa: E402
 def pytest_collection_modifyitems(items):
     marker = pytest.mark.asyncio(loop_scope="session")
     for item in items:
-        item.add_marker(marker, append=False)
+        if inspect.iscoroutinefunction(getattr(item, "function", None)):
+            item.add_marker(marker, append=False)
 
 
 @pytest.fixture(scope="session", autouse=True)

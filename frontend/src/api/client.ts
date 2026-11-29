@@ -32,9 +32,7 @@ api.interceptors.response.use(
       const refreshToken = localStorage.getItem('refresh_token');
       if (refreshToken) {
         try {
-          const { data } = await axios.post(`${API_BASE}/auth/refresh`, null, {
-            params: { refresh_token: refreshToken },
-          });
+          const { data } = await axios.post(`${API_BASE}/auth/refresh`, { refresh_token: refreshToken });
           localStorage.setItem('access_token', data.access_token);
           localStorage.setItem('refresh_token', data.refresh_token);
           original.headers.Authorization = `Bearer ${data.access_token}`;

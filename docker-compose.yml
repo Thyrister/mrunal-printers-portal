@@ -1,5 +1,5 @@
-version: "3.9"
-
+# Local development stack. Production runs the same backend image with
+# `alembic upgrade head` as a release step and gunicorn (the image default).
 services:
   db:
     image: postgres:15-alpine
@@ -18,23 +18,37 @@ services:
       timeout: 5s
       retries: 5
 
+  migrate:
+    build:
+      context: ./backend
+    env_file: .env
+    environment:
+      ENVIRONMENT: development
+    volumes:
+      - ./backend/alembic:/app/alembic
+      - ./backend/app:/app/app
+    depends_on:
+      db:
+        condition: service_healthy
+    command: alembic upgrade head
+
   backend:
     build:
       context: ./backend
-      dockerfile: Dockerfile
     restart: unless-stopped
     env_file: .env
+    environment:
+      ENVIRONMENT: development
+      LOG_FORMAT: text
     ports:
       - "8000:8000"
     volumes:
       - ./backend/app:/app/app
-      - ./backend/alembic:/app/alembic
       - uploads:/app/uploads
     depends_on:
-      db:
-        condition: service_healthy
-    command: >
-      sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+      migrate:
+        condition: service_completed_successfully
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
   frontend:
     build:

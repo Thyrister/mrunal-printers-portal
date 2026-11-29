@@ -5,13 +5,14 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from app.database import get_db
 from app.models.user import User
-from app.schemas.user import LoginRequest, Token, UserOut, UserCreate
+from app.config import settings
+from app.schemas.user import LoginRequest, RefreshRequest, Token, UserOut, UserCreate
 from app.services.auth import verify_password, hash_password, create_access_token, create_refresh_token, decode_token
 from app.services.audit import log_audit
 from app.api.deps import get_current_user, require_roles
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
-limiter = Limiter(key_func=get_remote_address)
+limiter = Limiter(key_func=get_remote_address, storage_uri=settings.RATE_LIMIT_STORAGE_URI)
 
 
 @router.post("/login", response_model=Token)
@@ -76,8 +77,8 @@ async def logout(request: Request, db: AsyncSession = Depends(get_db), user: Use
 
 @router.post("/refresh", response_model=Token)
 @limiter.limit("10/minute")
-async def refresh_token(request: Request, refresh_token: str, db: AsyncSession = Depends(get_db)):
-    payload = decode_token(refresh_token)
+async def refresh_token(request: Request, data: RefreshRequest, db: AsyncSession = Depends(get_db)):
+    payload = decode_token(data.refresh_token)
     if not payload or payload.get("type") != "refresh":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
     user_id = int(payload.get("sub"))
@@ -115,7 +116,6 @@ async def create_user(
     )
     db.add(user)
     await db.flush()
-    from fastapi import Request as _Req  # local import to avoid shadowing
     await log_audit(
         db, "users", user.id, "CREATE",
         user=admin,

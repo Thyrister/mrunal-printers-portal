@@ -1,13 +1,24 @@
-import secrets
-from pydantic_settings import BaseSettings
-from pydantic import field_validator
-from typing import List
 import json
+import secrets
+import warnings
+from typing import List
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings
+
+_PLACEHOLDER_SECRETS = {"", "changeme_generate_with_openssl_rand_hex_32", "local_dev_secret_key_change_in_production"}
+DEFAULT_ADMIN_PASSWORD = "changeme_admin_password"
 
 
 class Settings(BaseSettings):
-    # Database
+    # "production" turns off /docs and refuses to start without a real SECRET_KEY.
+    ENVIRONMENT: str = "development"
+
+    # Database. Each worker process gets its own pool, so keep
+    # workers x (DB_POOL_SIZE + DB_MAX_OVERFLOW) below Postgres max_connections.
     DATABASE_URL: str = "postgresql+asyncpg://mrunal_user:changeme@db:5432/mrunal_printers"
+    DB_POOL_SIZE: int = 5
+    DB_MAX_OVERFLOW: int = 10
 
     # Auth
     SECRET_KEY: str = ""
@@ -17,14 +28,27 @@ class Settings(BaseSettings):
 
     # Admin
     FIRST_ADMIN_EMAIL: str = "admin@mrunalprinters.com"
-    FIRST_ADMIN_PASSWORD: str = "changeme_admin_password"
+    FIRST_ADMIN_PASSWORD: str = DEFAULT_ADMIN_PASSWORD
 
     # CORS
     BACKEND_CORS_ORIGINS: str = '["http://localhost:5173","http://localhost:3000"]'
 
-    # Upload
+    # Shared store for login rate limits, e.g. redis://redis:6379/0. The default
+    # keeps counts per worker process.
+    RATE_LIMIT_STORAGE_URI: str = "memory://"
+
+    # Logging: "text" for local use, "json" for log collectors.
+    LOG_FORMAT: str = "text"
+    LOG_LEVEL: str = "INFO"
+
+    # Attachment storage. Only "local" (UPLOAD_DIR on disk or a mounted volume)
+    # is built in; app/services/storage.py is the place to add object storage.
+    STORAGE_BACKEND: str = "local"
     UPLOAD_DIR: str = "./uploads"
     MAX_UPLOAD_SIZE_MB: int = 5
+
+    # How often the overdue-order check runs, in minutes.
+    OVERDUE_CHECK_INTERVAL_MINUTES: int = 60
 
     # Google Form order intake. URL of the Apps Script web app deployed from
     # google-forms-bridge/Code.gs, and the shared token it checks. Leave the
@@ -32,19 +56,21 @@ class Settings(BaseSettings):
     GOOGLE_FORMS_SCRIPT_URL: str = ""
     GOOGLE_FORMS_SCRIPT_TOKEN: str = ""
 
-    @field_validator("SECRET_KEY", mode="before")
-    @classmethod
-    def validate_secret_key(cls, v: str) -> str:
-        if not v or v in ("", "changeme_generate_with_openssl_rand_hex_32", "local_dev_secret_key_change_in_production"):
-            import warnings
-            key = secrets.token_hex(32)
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.lower() == "production"
+
+    @model_validator(mode="after")
+    def _require_secret_key(self) -> "Settings":
+        if self.SECRET_KEY in _PLACEHOLDER_SECRETS:
+            if self.is_production:
+                raise ValueError("SECRET_KEY must be set in production (run: openssl rand -hex 32).")
             warnings.warn(
-                "SECRET_KEY is not set! A random key was generated for this session. "
-                "Set SECRET_KEY in .env for production (run: openssl rand -hex 32).",
+                "SECRET_KEY is not set; a random key was generated, so logins end on restart.",
                 stacklevel=2,
             )
-            return key
-        return v
+            self.SECRET_KEY = secrets.token_hex(32)
+        return self
 
     @property
     def cors_origins(self) -> List[str]:
