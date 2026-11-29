@@ -6,16 +6,7 @@ from alembic import context
 
 from app.config import settings
 from app.database import Base
-from app.models.user import User
-from app.models.customer import Customer
-from app.models.supplier import Supplier
-from app.models.product import Product
-from app.models.order import Order, OrderItem
-from app.models.print_job import PrintJobUpdateLog
-from app.models.inventory import InventoryItem, MaterialPurchase, MaterialConsumptionLog
-from app.models.settings import Setting, DropdownOption, AuditLog, StockAdjustment
-from app.models.notification import Notification
-from app.models.cost_calculation import CostCalculation, CostCalculatorRate
+import app.models  # noqa: F401  (registers every table on Base.metadata)
 
 config = context.config
 # Escape % so ConfigParser doesn't try to interpolate (passwords may contain %xx URL-encoded chars).

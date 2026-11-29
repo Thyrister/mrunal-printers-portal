@@ -1,5 +1,5 @@
 import io
-from app.models.order import active_sections, coating_needs_thinner, final_ready_qty_label, ready_qty_label
+from app.domain.production import active_sections, coating_needs_thinner, final_ready_qty_label, ready_qty_label
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib.colors import HexColor

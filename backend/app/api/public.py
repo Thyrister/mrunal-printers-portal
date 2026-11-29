@@ -5,7 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.customer import Customer
-from app.models.order import Order, OrderStatus, active_sections
+from app.domain.production import active_sections
+from app.models.order import Order, OrderStatus
 
 router = APIRouter(prefix="/public", tags=["Public Tracking"])
 

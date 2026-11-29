@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import String, Boolean, DateTime, Text, Numeric, Integer, func
+from sqlalchemy import Column, ForeignKey, Index, String, Boolean, DateTime, Table, Text, Numeric, Integer, func
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
@@ -20,3 +20,13 @@ class Product(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+# Legacy supplier <-> product links, kept with the products table.
+supplier_products = Table(
+    "supplier_products",
+    Base.metadata,
+    Column("supplier_id", Integer, ForeignKey("suppliers.id", ondelete="CASCADE"), primary_key=True),
+    Column("product_id", Integer, ForeignKey("products.id", ondelete="CASCADE"), primary_key=True),
+    Index("ix_supplier_products_product_id", "product_id"),
+)

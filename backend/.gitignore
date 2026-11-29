@@ -17,8 +17,6 @@ uploads/*
 !uploads/.gitkeep
 
 # Static generated
-static/*
-!static/.gitkeep
 
 # IDE
 .vscode/

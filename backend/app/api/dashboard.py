@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from dateutil.relativedelta import relativedelta
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, extract, and_
+from sqlalchemy import select, func, and_
 from app.database import get_db
 from app.models.order import Order, OrderType, OrderStatus, JobStatus
 from app.models.customer import Customer
@@ -152,13 +152,10 @@ async def sales_by_month(year: int = Query(None), db: AsyncSession = Depends(get
 
 @router.get("/jobs-summary")
 async def jobs_summary(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    result = {}
-    for status in JobStatus:
-        count = (await db.execute(
-            select(func.count(Order.id)).where(Order.job_number.is_not(None), Order.job_status == status)
-        )).scalar() or 0
-        result[status.value] = count
-    return result
+    counts = dict((await db.execute(
+        select(Order.job_status, func.count(Order.id)).where(Order.job_number.is_not(None)).group_by(Order.job_status)
+    )).all())
+    return {status.value: counts.get(status, counts.get(status.value, 0)) for status in JobStatus}
 
 
 @router.get("/overdue-jobs")

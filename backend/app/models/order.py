@@ -1,28 +1,12 @@
 import enum
 from datetime import date, datetime
 from decimal import Decimal
-from sqlalchemy import CheckConstraint, Date, String, DateTime, Numeric, Integer, ForeignKey, Text, event, func
+from sqlalchemy import CheckConstraint, Date, Index, String, DateTime, Numeric, Integer, ForeignKey, Text, event, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 from app.database import Base
 
-# Production rules live in app.domain.production; re-exported for existing imports.
-from app.domain.production import (  # noqa: F401
-    DERIVED_QTY_FIELDS,
-    PRODUCTION_SECTIONS,
-    STAGE_FIELDS,
-    STAGE_OUTPUT,
-    WASTAGE_SECTIONS,
-    active_sections,
-    allowance_trail,
-    coating_needs_thinner,
-    current_stage,
-    final_ready_qty_label,
-    finished_unit,
-    ready_qty_label,
-    recompute_production_chain,
-    sync_ready_qty,
-)
+from app.domain.production import current_stage
 
 
 class OrderType(str, enum.Enum):
@@ -64,6 +48,7 @@ class Order(Base):
             "(order_type = 'sale' AND customer_id IS NOT NULL) OR (order_type = 'purchase' AND supplier_id IS NOT NULL)",
             name="ck_orders_party",
         ),
+        Index("ix_orders_type_status", "order_type", "status"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)

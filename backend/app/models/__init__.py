@@ -1,5 +1,19 @@
-# The legacy `products` table is still referenced by foreign keys on order_items
-# and stock_adjustments. Nothing imports its model since the Products feature
-# was removed, so register it here or SQLAlchemy cannot resolve those FKs.
-from app.models import product  # noqa: F401
-from app.models import invoice  # noqa: F401
+"""Importing this package registers every table on Base.metadata.
+
+`product` has no feature any more; its table is still referenced by foreign
+keys on order_items and stock_adjustments, so it must stay registered.
+"""
+from app.models import (  # noqa: F401
+    cost_calculation,
+    customer,
+    inventory,
+    invoice,
+    notification,
+    order,
+    order_attachment,
+    print_job,
+    product,
+    settings,
+    supplier,
+    user,
+)

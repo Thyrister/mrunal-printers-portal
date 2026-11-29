@@ -3,23 +3,6 @@ from sqlalchemy import String, DateTime, ForeignKey, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
-from app.models.order import (
-    DERIVED_QTY_FIELDS,
-    PRODUCTION_SECTIONS,
-    STAGE_FIELDS,
-    STAGE_OUTPUT,
-    WASTAGE_SECTIONS,
-    JobStatus,
-    Order,
-    SectionStatus,
-    active_sections,
-    allowance_trail,
-    recompute_production_chain,
-    sync_ready_qty,
-)
-
-# Backwards-compatible alias: Job Cards and Production live on the `orders` table.
-PrintJob = Order
 
 
 class PrintJobUpdateLog(Base):
@@ -39,20 +22,3 @@ class PrintJobUpdateLog(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
-
-
-__all__ = [
-    "DERIVED_QTY_FIELDS",
-    "PRODUCTION_SECTIONS",
-    "STAGE_FIELDS",
-    "STAGE_OUTPUT",
-    "WASTAGE_SECTIONS",
-    "JobStatus",
-    "PrintJob",
-    "PrintJobUpdateLog",
-    "SectionStatus",
-    "active_sections",
-    "allowance_trail",
-    "recompute_production_chain",
-    "sync_ready_qty",
-]

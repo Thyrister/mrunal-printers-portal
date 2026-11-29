@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import String, Boolean, DateTime, Text, ForeignKey, Table, Column, Integer, func
+from sqlalchemy import String, Boolean, DateTime, Text, ForeignKey, Table, Column, Index, Integer, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
@@ -10,6 +10,7 @@ supplier_materials = Table(
     Base.metadata,
     Column("supplier_id", Integer, ForeignKey("suppliers.id", ondelete="CASCADE"), primary_key=True),
     Column("material_id", Integer, ForeignKey("inventory_items.id", ondelete="CASCADE"), primary_key=True),
+    Index("ix_supplier_materials_material_id", "material_id"),
 )
 
 
