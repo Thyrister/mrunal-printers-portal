@@ -1,7 +1,7 @@
 import enum
 from datetime import date, datetime
 from decimal import Decimal
-from sqlalchemy import Date, String, DateTime, Numeric, Integer, ForeignKey, Text, event, func
+from sqlalchemy import CheckConstraint, Date, String, DateTime, Numeric, Integer, ForeignKey, Text, event, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 from app.database import Base
@@ -59,12 +59,18 @@ class Order(Base):
     """Single unified table backing Sales/Purchase Orders, Job Cards, and Production."""
 
     __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint(
+            "(order_type = 'sale' AND customer_id IS NOT NULL) OR (order_type = 'purchase' AND supplier_id IS NOT NULL)",
+            name="ck_orders_party",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     order_number: Mapped[int] = mapped_column(Integer, unique=True, nullable=False, index=True)
     order_type: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
-    customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id"), nullable=True)
-    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
+    customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id"), nullable=True, index=True)
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True, index=True)
     party_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     order_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     received_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -99,7 +105,7 @@ class Order(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default=OrderStatus.DRAFT, index=True)
     share_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -219,7 +225,7 @@ class OrderItem(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)  # legacy lines only
-    material_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_items.id"), nullable=True)
+    material_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_items.id"), nullable=True, index=True)
     product_name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     unit: Mapped[str | None] = mapped_column(String(20), nullable=True)

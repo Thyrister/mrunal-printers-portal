@@ -105,9 +105,11 @@ async def create_user(
 ):
     if data.role == "super_admin":
         raise HTTPException(status_code=403, detail="Cannot create a super_admin user")
-    existing = await db.execute(select(User).where(User.email == data.email))
-    if existing.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Email already registered")
+    existing = (await db.execute(select(User).where(User.email == data.email))).scalar_one_or_none()
+    if existing:
+        detail = "Email already registered" if existing.is_active else \
+            "This email belongs to a deactivated user. Reactivate them instead"
+        raise HTTPException(status_code=400, detail=detail)
     user = User(
         email=data.email,
         hashed_password=hash_password(data.password),
@@ -134,30 +136,53 @@ async def list_users(db: AsyncSession = Depends(get_db), user: User = Depends(re
     return result.scalars().all()
 
 
+async def _managed_user(db: AsyncSession, user_id: int, admin: User) -> User:
+    target = await db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.role == "super_admin":
+        raise HTTPException(status_code=403, detail="Super Admin cannot be deactivated")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="Cannot deactivate yourself")
+    return target
+
+
 @router.delete("/users/{user_id}")
-async def delete_user(
+async def deactivate_user(
     user_id: int,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_roles("super_admin", "admin")),
 ):
-    result = await db.execute(select(User).where(User.id == user_id))
-    target = result.scalar_one_or_none()
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
-    if target.role == "super_admin":
-        raise HTTPException(status_code=403, detail="Super Admin cannot be deleted")
-    if target.id == admin.id:
-        raise HTTPException(status_code=400, detail="Cannot delete yourself")
-    await log_audit(
-        db, "users", target.id, "DELETE",
-        user=admin,
-        entity_name=target.email,
-        old_values={"email": target.email, "full_name": target.full_name, "role": target.role},
-        description=f"Deleted user {target.email}",
-    )
-    await db.delete(target)
-    await db.commit()
-    return {"detail": "User deleted"}
+    """Deactivate a user. The row stays so orders, invoices and the audit log keep who did what."""
+    target = await _managed_user(db, user_id, admin)
+    if target.is_active:
+        target.is_active = False
+        await log_audit(
+            db, "users", target.id, "UPDATE", user=admin, entity_name=target.email,
+            old_values={"is_active": True}, new_values={"is_active": False},
+            description=f"Deactivated user {target.email}",
+        )
+        await db.commit()
+    return {"detail": "User deactivated"}
+
+
+@router.post("/users/{user_id}/activate", response_model=UserOut)
+async def activate_user(
+    user_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_roles("super_admin", "admin")),
+):
+    target = await _managed_user(db, user_id, admin)
+    if not target.is_active:
+        target.is_active = True
+        await log_audit(
+            db, "users", target.id, "UPDATE", user=admin, entity_name=target.email,
+            old_values={"is_active": False}, new_values={"is_active": True},
+            description=f"Reactivated user {target.email}",
+        )
+        await db.commit()
+        await db.refresh(target)
+    return target
 
 
 @router.post("/change-password")

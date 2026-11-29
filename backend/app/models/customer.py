@@ -24,4 +24,4 @@ class Customer(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
-    orders = relationship("Order", back_populates="customer", lazy="selectin")
+    orders = relationship("Order", back_populates="customer", lazy="raise_on_sql")

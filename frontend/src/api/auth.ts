@@ -8,7 +8,8 @@ export const authApi = {
   createUser: (data: { email: string; password: string; full_name: string; role: string }) =>
     api.post<User>('/auth/users', data).then((r) => r.data),
   listUsers: () => api.get<User[]>('/auth/users').then((r) => r.data),
-  deleteUser: (id: number) => api.delete(`/auth/users/${id}`).then((r) => r.data),
+  deactivateUser: (id: number) => api.delete(`/auth/users/${id}`).then((r) => r.data),
+  activateUser: (id: number) => api.post<User>(`/auth/users/${id}/activate`).then((r) => r.data),
   changePassword: (current_password: string, new_password: string) =>
     api.post('/auth/change-password', { current_password, new_password }).then((r) => r.data),
 };

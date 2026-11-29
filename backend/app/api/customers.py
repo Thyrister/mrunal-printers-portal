@@ -3,9 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_
 from app.database import get_db
 from app.models.customer import Customer
-from app.models.order import Order
 from app.schemas.contacts import CustomerCreate, CustomerUpdate, CustomerOut
-from app.schemas.order import OrderOut
 from app.api.deps import get_current_user, require_roles
 from app.services.audit import log_audit
 from app.models.user import User
@@ -103,29 +101,13 @@ async def update_customer(customer_id: int, data: CustomerUpdate, request: Reque
 
 @router.delete("/{customer_id}", status_code=204)
 async def delete_customer(customer_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_roles("super_admin", "admin"))):
-    result = await db.execute(select(Customer).where(Customer.id == customer_id))
-    customer = result.scalar_one_or_none()
+    """Soft delete: the customer disappears from lists, its orders keep pointing at it."""
+    customer = (await db.execute(select(Customer).where(Customer.id == customer_id, Customer.is_active == True))).scalar_one_or_none()  # noqa: E712
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
-
-    customer_name = customer.name
-    # Check for linked orders
-    order_count = await db.execute(select(func.count(Order.id)).where(Order.customer_id == customer_id))
-    if (order_count.scalar() or 0) > 0:
-        customer.is_active = False
-        await log_audit(
-            db, "customers", customer.id, "DELETE",
-            user=user, request=request,
-            entity_name=customer_name,
-            description=f"Soft-deleted customer '{customer_name}' (has linked orders)",
-        )
-        await db.commit()
-        return
+    customer.is_active = False
     await log_audit(
-        db, "customers", customer.id, "DELETE",
-        user=user, request=request,
-        entity_name=customer_name,
-        description=f"Deleted customer '{customer_name}'",
+        db, "customers", customer.id, "DELETE", user=user, request=request, entity_name=customer.name,
+        description=f"Deleted customer '{customer.name}'",
     )
-    await db.delete(customer)
     await db.commit()

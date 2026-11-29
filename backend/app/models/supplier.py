@@ -30,6 +30,6 @@ class Supplier(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
-    orders = relationship("Order", back_populates="supplier", lazy="selectin")
+    orders = relationship("Order", back_populates="supplier", lazy="raise_on_sql")
     materials = relationship("InventoryItem", secondary=supplier_materials, lazy="selectin")
 

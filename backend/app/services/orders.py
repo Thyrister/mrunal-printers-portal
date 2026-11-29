@@ -64,6 +64,19 @@ def require_billing(billing_options: list[str] | None, gst_rate: float | None, p
     return float(gst_rate or 0) if "with_gst" in (billing_options or []) else 0.0
 
 
+async def _require_party(db: AsyncSession, order_type: OrderType, customer_id: int | None, supplier_id: int | None) -> None:
+    if order_type == OrderType.SALE:
+        if not customer_id:
+            raise DomainError("Select the customer for this sales order")
+        if not await db.scalar(select(Customer.id).where(Customer.id == customer_id, Customer.is_active.is_(True))):
+            raise NotFound("Customer not found")
+    else:
+        if not supplier_id:
+            raise DomainError("Select the supplier for this purchase order")
+        if not await db.scalar(select(Supplier.id).where(Supplier.id == supplier_id, Supplier.is_active.is_(True))):
+            raise NotFound("Supplier not found")
+
+
 async def _party_name(db: AsyncSession, customer_id: int | None) -> str | None:
     if not customer_id:
         return None
@@ -207,6 +220,7 @@ async def create_order(db: AsyncSession, actor: Actor, data: OrderCreate) -> Ord
     is_purchase = data.order_type == OrderType.PURCHASE
     if not is_purchase:
         require_sale_choices(data.printing, data.surface_finishing, data.punching, data.pasting)
+    await _require_party(db, data.order_type, data.customer_id, data.supplier_id)
     tax_rate = require_billing(data.billing_options, data.tax_rate, purchase=is_purchase)
     items = await build_order_items(db, data.items, data.supplier_id if is_purchase else None)
 
@@ -284,6 +298,9 @@ async def update_order(db: AsyncSession, actor: Actor, order_id: int, data: Orde
     data = _merge_update(order, data)
     fields = data.model_fields_set
     old_job_size = order.job_size
+    if data.customer_id is not None or data.supplier_id is not None:
+        await _require_party(db, order.order_type, data.customer_id or order.customer_id,
+                             data.supplier_id or order.supplier_id)
 
     for name in ("po_number", "job_description", "paper_type", "received_date", "deliver_by_date",
                  "notes", "assigned_to", "printing_front", "printing_back", "gsm", "ups", "qty", "rate"):

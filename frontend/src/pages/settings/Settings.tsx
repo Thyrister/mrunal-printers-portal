@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Card, Typography, Form, Input, Button, Table, Modal, Select, InputNumber, Tabs, message, Popconfirm, Space } from 'antd';
-import { PlusOutlined, EditOutlined, DeleteOutlined, UserAddOutlined, LockOutlined } from '@ant-design/icons';
+import { PlusOutlined, EditOutlined, DeleteOutlined, UserAddOutlined, LockOutlined, StopOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { authApi } from '../../api/auth';
 import { useAuth } from '../../context/AuthContext';
@@ -27,13 +27,14 @@ export default function Settings() {
     onError: (e: any) => message.error(e.response?.data?.detail || 'Failed'),
   });
 
-  const deleteUserMut = useMutation({
-    mutationFn: authApi.deleteUser,
-    onSuccess: () => {
-      message.success('User deleted');
+  const setUserActiveMut = useMutation({
+    mutationFn: ({ id, active }: { id: number; active: boolean }) =>
+      active ? authApi.activateUser(id) : authApi.deactivateUser(id),
+    onSuccess: (_data, { active }) => {
+      message.success(active ? 'User reactivated' : 'User deactivated');
       queryClient.invalidateQueries({ queryKey: ['users'] });
     },
-    onError: (e: any) => message.error(e.response?.data?.detail || 'Failed to delete user'),
+    onError: (e: any) => message.error(e.response?.data?.detail || 'Failed to update user'),
   });
 
   const changePasswordMut = useMutation({
@@ -137,12 +138,20 @@ export default function Settings() {
                     {
                       title: 'Actions',
                       key: 'actions',
-                      width: 80,
+                      width: 120,
                       render: (_: unknown, r: User) => (
-                        r.role === 'super_admin' || r.id === currentUser?.id ? null : (
-                          <Popconfirm title="Delete this user?" onConfirm={() => deleteUserMut.mutate(r.id)}>
-                            <Button type="text" danger icon={<DeleteOutlined />} size="small" />
+                        r.role === 'super_admin' || r.id === currentUser?.id ? null : r.is_active ? (
+                          <Popconfirm
+                            title="Deactivate this user?"
+                            description="They can no longer sign in. Their history is kept."
+                            onConfirm={() => setUserActiveMut.mutate({ id: r.id, active: false })}
+                          >
+                            <Button type="text" danger icon={<StopOutlined />} size="small">Deactivate</Button>
                           </Popconfirm>
+                        ) : (
+                          <Button type="link" size="small" onClick={() => setUserActiveMut.mutate({ id: r.id, active: true })}>
+                            Reactivate
+                          </Button>
                         )
                       ),
                     },

@@ -50,7 +50,7 @@ class StockAdjustment(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
-    material_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_items.id"), nullable=True)
+    material_id: Mapped[int | None] = mapped_column(ForeignKey("inventory_items.id"), nullable=True, index=True)
     adjustment_type: Mapped[str] = mapped_column(String(10), nullable=False)  # + or -
     quantity: Mapped[float] = mapped_column(nullable=False)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)

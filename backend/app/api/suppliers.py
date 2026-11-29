@@ -4,7 +4,6 @@ from sqlalchemy import select, func, or_
 from app.database import get_db
 from app.models.supplier import Supplier, supplier_materials
 from app.models.inventory import InventoryItem
-from app.models.order import Order
 from app.schemas.contacts import SupplierCreate, SupplierUpdate, SupplierOut
 from app.api.deps import get_current_user, require_roles
 from app.services.audit import log_audit
@@ -112,17 +111,13 @@ async def update_supplier(supplier_id: int, data: SupplierUpdate, request: Reque
 
 @router.delete("/{supplier_id}", status_code=204)
 async def delete_supplier(supplier_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_roles("super_admin", "admin"))):
-    result = await db.execute(select(Supplier).where(Supplier.id == supplier_id))
-    supplier = result.scalar_one_or_none()
+    """Soft delete: the supplier disappears from lists, its orders keep pointing at it."""
+    supplier = (await db.execute(select(Supplier).where(Supplier.id == supplier_id, Supplier.is_active == True))).scalar_one_or_none()  # noqa: E712
     if not supplier:
         raise HTTPException(status_code=404, detail="Supplier not found")
-    name = supplier.name
-    order_count = await db.execute(select(func.count(Order.id)).where(Order.supplier_id == supplier_id))
-    if (order_count.scalar() or 0) > 0:
-        supplier.is_active = False
-        await log_audit(db, "suppliers", supplier.id, "DELETE", user=user, request=request, entity_name=name, description=f"Soft-deleted supplier '{name}' (has linked orders)")
-        await db.commit()
-        return
-    await log_audit(db, "suppliers", supplier.id, "DELETE", user=user, request=request, entity_name=name, description=f"Deleted supplier '{name}'")
-    await db.delete(supplier)
+    supplier.is_active = False
+    await log_audit(
+        db, "suppliers", supplier.id, "DELETE", user=user, request=request, entity_name=supplier.name,
+        description=f"Deleted supplier '{supplier.name}'",
+    )
     await db.commit()
