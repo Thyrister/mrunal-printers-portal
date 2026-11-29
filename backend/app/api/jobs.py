@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_roles
 from app.core.errors import NotFound
+from app.domain import permissions
 from app.database import get_db
 from app.models.customer import Customer
 from app.models.inventory import InventoryItem
@@ -40,12 +41,14 @@ DEFAULT_RATIOS = {
 }
 
 
-async def _get_job(db: AsyncSession, job_id: int) -> Order:
+async def _get_job(db: AsyncSession, job_id: int, user: User | None = None) -> Order:
     order = (
         await db.execute(select(Order).where(Order.id == job_id, Order.job_number.is_not(None)))
     ).scalar_one_or_none()
     if not order:
         raise NotFound("Job not found")
+    if user is not None:
+        permissions.ensure_can_view_job(user, order)
     return order
 
 
@@ -85,6 +88,9 @@ async def list_jobs(
     user: User = Depends(get_current_user),
 ):
     conds = [Order.job_number.is_not(None)]
+    scope = job_service.job_scope(user)
+    if scope is not None:
+        conds.append(scope)
     if status:
         conds.append(Order.job_status == status)
     if stage:
@@ -115,9 +121,15 @@ async def list_jobs(
     }
 
 
+@router.get("/stages")
+async def job_stages(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    """Job cards waiting on each production stage, limited to the stages the user works on."""
+    return await job_service.stage_summary(db, user)
+
+
 @router.get("/{job_id}")
 async def get_job(job_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    return await job_out(db, await _get_job(db, job_id))
+    return await job_out(db, await _get_job(db, job_id, user))
 
 
 @router.post("", status_code=201)
@@ -157,7 +169,7 @@ async def update_job_status(
 
 @router.get("/{job_id}/pdf")
 async def download_job_card_pdf(job_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    order = await _get_job(db, job_id)
+    order = await _get_job(db, job_id, user)
     return Response(
         content=generate_job_card_pdf(order),
         media_type="application/pdf",

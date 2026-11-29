@@ -6,7 +6,7 @@ from slowapi.util import get_remote_address
 from app.database import get_db
 from app.models.user import User
 from app.config import settings
-from app.schemas.user import LoginRequest, RefreshRequest, Token, UserOut, UserCreate
+from app.schemas.user import LoginRequest, RefreshRequest, Token, UserCreate, UserOut, UserUpdate
 from app.services.auth import verify_password, hash_password, create_access_token, create_refresh_token, decode_token
 from app.services.audit import log_audit
 from app.api.deps import get_current_user, require_roles
@@ -115,6 +115,7 @@ async def create_user(
         hashed_password=hash_password(data.password),
         full_name=data.full_name,
         role=data.role,
+        production_stages=data.production_stages if data.role == "operator" else [],
     )
     db.add(user)
     await db.flush()
@@ -122,7 +123,8 @@ async def create_user(
         db, "users", user.id, "CREATE",
         user=admin,
         entity_name=user.email,
-        new_values={"email": user.email, "full_name": user.full_name, "role": user.role},
+        new_values={"email": user.email, "full_name": user.full_name, "role": user.role,
+                    "production_stages": user.production_stages},
         description=f"Created user {user.email} ({user.role})",
     )
     await db.commit()
@@ -136,14 +138,46 @@ async def list_users(db: AsyncSession = Depends(get_db), user: User = Depends(re
     return result.scalars().all()
 
 
-async def _managed_user(db: AsyncSession, user_id: int, admin: User) -> User:
+async def _managed_user(db: AsyncSession, user_id: int, admin: User, action: str = "deactivate") -> User:
     target = await db.get(User, user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     if target.role == "super_admin":
-        raise HTTPException(status_code=403, detail="Super Admin cannot be deactivated")
-    if target.id == admin.id:
+        raise HTTPException(status_code=403, detail=f"Super Admin cannot be {'edited' if action == 'edit' else 'deactivated'}")
+    if target.id == admin.id and action != "edit":
         raise HTTPException(status_code=400, detail="Cannot deactivate yourself")
+    return target
+
+
+@router.put("/users/{user_id}", response_model=UserOut)
+async def update_user(
+    user_id: int,
+    data: UserUpdate,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_roles("super_admin", "admin")),
+):
+    """Change a user's name, role or production stages. An operator sees and edits
+    only the job cards waiting on one of their stages."""
+    target = await _managed_user(db, user_id, admin, action="edit")
+    if target.id == admin.id and data.role is not None and data.role != target.role:
+        raise HTTPException(status_code=400, detail="You cannot change your own role")
+    old = {"full_name": target.full_name, "role": target.role, "production_stages": list(target.production_stages)}
+    if data.full_name is not None:
+        target.full_name = data.full_name
+    if data.role is not None:
+        target.role = data.role
+    if target.role != "operator":
+        target.production_stages = []
+    elif data.production_stages is not None:
+        target.production_stages = data.production_stages
+    new = {"full_name": target.full_name, "role": target.role, "production_stages": list(target.production_stages)}
+    if new != old:
+        await log_audit(
+            db, "users", target.id, "UPDATE", user=admin, entity_name=target.email,
+            old_values=old, new_values=new, description=f"Updated user {target.email}",
+        )
+        await db.commit()
+        await db.refresh(target)
     return target
 
 

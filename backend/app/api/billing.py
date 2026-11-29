@@ -5,7 +5,7 @@ from fastapi.responses import Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import forbid_operator, get_current_user, require_roles
 from app.core.errors import NotFound
 from app.database import get_db
 from app.models.customer import Customer
@@ -18,7 +18,7 @@ from app.services.audit import Actor
 from app.services.billing_qty import billed_amounts, invoice_with_gst
 from app.services.invoice_pdf import generate_invoice_pdf
 
-router = APIRouter(prefix="/billing", tags=["Billing"])
+router = APIRouter(prefix="/billing", tags=["Billing"], dependencies=[Depends(forbid_operator)])
 
 OFFICE_ROLES = ("super_admin", "admin", "manager")
 ADMIN_ROLES = ("super_admin", "admin")

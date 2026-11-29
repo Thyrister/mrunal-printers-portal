@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { Table, Button, Input, Card, Typography, Space, Select, Tag, message, Tooltip, Progress, Grid, List } from 'antd';
+import { Table, Button, Input, Card, Typography, Space, Select, Tag, message, Tooltip, Progress, Grid, List, Tabs, Badge, Empty } from 'antd';
 import { PlusOutlined, SearchOutlined, EditOutlined, EyeOutlined, FilePdfOutlined, PlayCircleOutlined, CarOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { jobsApi } from '../../api/jobs';
 import type { PrintJob } from '../../types';
 import { SECTION_LABELS, activeSections } from '../../constants/productionSections';
+
+const stageLabel = (stage?: string | null) => (stage === 'done' ? 'All stages done' : stage ? SECTION_LABELS[stage] ?? stage : '—');
 import { useAuth } from '../../context/AuthContext';
 import dayjs from 'dayjs';
 
@@ -56,18 +58,41 @@ export default function JobList() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
+  const [stageFilter, setStageFilter] = useState<string>('all');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.md;
   const { user } = useAuth();
   const isAdminOrSuper = user?.role === 'super_admin' || user?.role === 'admin';
-  // Operators cannot create new print jobs — only manager/admin/super_admin.
-  const canCreateJob = user?.role !== 'operator';
+  // Operators work only on the job cards waiting at their production stages: they
+  // cannot create job cards or change a job card's overall status.
+  const isOperator = user?.role === 'operator';
+  const canCreateJob = !isOperator;
+
+  const { data: stageSummary } = useQuery({
+    queryKey: ['job-stages'],
+    queryFn: jobsApi.stages,
+    refetchInterval: 30_000,
+  });
+  const stageTabs = stageSummary?.stages ?? [];
+  const noStagesAssigned = isOperator && !!stageSummary && stageTabs.length === 0;
+
+  // An operator with a single stage goes straight to it.
+  const onlyStage = isOperator && stageTabs.length === 1 ? stageTabs[0].stage : undefined;
+  const activeStage = onlyStage ?? stageFilter;
 
   const { data, isLoading } = useQuery({
-    queryKey: ['jobs', page, search, statusFilter],
-    queryFn: () => jobsApi.list({ page, page_size: 20, search, status: statusFilter }),
+    queryKey: ['jobs', page, search, statusFilter, activeStage],
+    queryFn: () => jobsApi.list({
+      page,
+      page_size: 20,
+      search,
+      status: statusFilter,
+      stage: activeStage === 'all' ? undefined : activeStage,
+    }),
+    enabled: !noStagesAssigned,
+    refetchInterval: isOperator ? 30_000 : false,
   });
 
   const statusMut = useMutation({
@@ -75,6 +100,7 @@ export default function JobList() {
     onSuccess: () => {
       message.success('Status updated');
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      queryClient.invalidateQueries({ queryKey: ['job-stages'] });
       queryClient.invalidateQueries({ queryKey: ['job'] });
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       queryClient.invalidateQueries({ queryKey: ['order'] });
@@ -134,6 +160,12 @@ export default function JobList() {
       },
     },
     {
+      title: 'At stage',
+      dataIndex: 'current_stage',
+      width: 130,
+      render: (st: string | null) => (st ? <Tag color={st === 'done' ? 'success' : 'blue'}>{stageLabel(st)}</Tag> : '—'),
+    },
+    {
       title: 'Progress',
       key: 'progress',
       width: 180,
@@ -171,7 +203,7 @@ export default function JobList() {
           <Tooltip title="Download PDF">
             <Button size="small" type="text" icon={<FilePdfOutlined />} onClick={() => downloadPdf(r.id, r.job_number)} />
           </Tooltip>
-          {(nextStatus[r.status] || []).filter((ns) => ns.status !== 'cancelled' || isAdminOrSuper).map((ns) => (
+          {(isOperator ? [] : nextStatus[r.status] || []).filter((ns) => ns.status !== 'cancelled' || isAdminOrSuper).map((ns) => (
             <Button
               key={ns.status}
               size="small"
@@ -200,14 +232,52 @@ export default function JobList() {
           flexDirection: isMobile ? 'column' : 'row',
         }}
       >
-        <Typography.Title level={4} style={{ margin: 0 }}>Job Card</Typography.Title>
+        <Typography.Title level={4} style={{ margin: 0 }}>{isOperator ? 'My Job Cards' : 'Job Card'}</Typography.Title>
         {canCreateJob && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/jobs/new')} block={isMobile}>
             New Job Card
           </Button>
         )}
       </div>
+      {noStagesAssigned && (
+        <Card>
+          <Empty description="No production stages are assigned to you yet. Ask an admin to assign your stages in Settings." />
+        </Card>
+      )}
+      {!noStagesAssigned && (
       <Card bodyStyle={{ padding: 0 }}>
+        {stageTabs.length > 0 && !onlyStage && (
+          <Tabs
+            activeKey={stageFilter}
+            onChange={(k) => { setStageFilter(k); setPage(1); }}
+            style={{ padding: '0 16px' }}
+            items={[
+              {
+                key: 'all',
+                label: (
+                  <span>
+                    {isOperator ? 'All my stages' : 'All stages'}{' '}
+                    <Badge count={stageTabs.reduce((n, t) => n + (t.stage === 'done' ? 0 : t.count), 0)} showZero color="#8c8c8c" />
+                  </span>
+                ),
+              },
+              ...stageTabs.map((t) => ({
+                key: t.stage,
+                label: (
+                  <span>
+                    {stageLabel(t.stage)} <Badge count={t.count} showZero color={t.count ? '#1677ff' : '#d9d9d9'} />
+                  </span>
+                ),
+              })),
+            ]}
+          />
+        )}
+        {onlyStage && (
+          <div style={{ padding: '12px 16px 0' }}>
+            <Typography.Text type="secondary">Job cards waiting at </Typography.Text>
+            <Tag color="blue">{stageLabel(onlyStage)}</Tag>
+          </div>
+        )}
         <div
           style={{
             padding: '16px 16px 0',
@@ -224,13 +294,15 @@ export default function JobList() {
             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             style={{ maxWidth: isMobile ? '100%' : 260 }}
           />
-          <Select
-            placeholder="All Statuses"
-            allowClear
-            onChange={(v) => { setStatusFilter(v); setPage(1); }}
-            style={{ width: isMobile ? '100%' : 160 }}
-            options={Object.entries(statusConfig).map(([k, v]) => ({ label: v.label, value: k }))}
-          />
+          {!isOperator && (
+            <Select
+              placeholder="All Statuses"
+              allowClear
+              onChange={(v) => { setStatusFilter(v); setPage(1); }}
+              style={{ width: isMobile ? '100%' : 160 }}
+              options={Object.entries(statusConfig).map(([k, v]) => ({ label: v.label, value: k }))}
+            />
+          )}
         </div>
         {isMobile ? (
           <List
@@ -286,7 +358,7 @@ export default function JobList() {
                       <Button size="small" icon={<FilePdfOutlined />} onClick={() => downloadPdf(r.id, r.job_number)}>
                         PDF
                       </Button>
-                      {(nextStatus[r.status] || []).filter((ns) => ns.status !== 'cancelled' || isAdminOrSuper).map((ns) => (
+                      {(isOperator ? [] : nextStatus[r.status] || []).filter((ns) => ns.status !== 'cancelled' || isAdminOrSuper).map((ns) => (
                         <Button
                           key={ns.status}
                           size="small"
@@ -330,6 +402,7 @@ export default function JobList() {
           />
         )}
       </Card>
+      )}
     </div>
   );
 }

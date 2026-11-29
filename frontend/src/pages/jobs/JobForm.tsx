@@ -25,6 +25,7 @@ import {
   Statistic,
   Grid,
   Divider,
+  Result,
 } from 'antd';
 import {
   PlusOutlined,
@@ -184,11 +185,13 @@ export default function JobForm() {
   const { user } = useAuth();
 
   const isOperator = user?.role === 'operator';
-  // Operators may edit Cutting & Materials and Production sections, but the
-  // Information tab (party, dates, job name, instructions) is view-only for
-  // them. Admin/super_admin/manager can edit everything on the unified row.
+  // Operators work only on the production stage the job card is waiting on, and
+  // only if it is one of their assigned stages. Information, Cutting and
+  // Materials are office-managed, so they are read-only for operators.
+  // Admin/super_admin/manager can edit everything on the unified row.
+  const myStages = (user?.production_stages ?? []) as string[];
   const canEditInformation = !isOperator;
-  const canEditCutting = true;
+  const canEditCutting = !isOperator;
   // Update Logs tab restricted to admin/super_admin per client request.
   const isAdminOrSuper = user?.role === 'super_admin' || user?.role === 'admin';
 
@@ -200,7 +203,7 @@ export default function JobForm() {
   const [activePanels, setActivePanels] = useState<string[]>(['printing']);
   const [spVisible, setSpVisible] = useState<number>(0); // 0..4 → number of SP fields visible
 
-  const { data: job, isLoading } = useQuery({
+  const { data: job, isLoading, isError: jobLoadFailed, error: jobLoadError } = useQuery({
     queryKey: ['job', id],
     queryFn: () => jobsApi.get(Number(id)),
     enabled: isEdit,
@@ -539,7 +542,26 @@ export default function JobForm() {
   );
   const reloadJob = () => queryClient.invalidateQueries({ queryKey: ['job', id] });
 
+  // Whether the signed-in user may update this production section right now.
+  const canWorkOn = (section: ProductionSection) =>
+    !isOperator || (myStages.includes(section) && job?.current_stage === section);
+
+  // After an operator's save, a job card that moved on to a stage they do not
+  // work on is no longer theirs: go back to their list.
+  const leaveIfHandedOver = (saved: PrintJob | undefined) => {
+    if (!isOperator || !saved?.current_stage || myStages.includes(saved.current_stage)) return false;
+    message.info(
+      saved.current_stage === 'done'
+        ? `Job card #${saved.job_number} is finished.`
+        : `Job card #${saved.job_number} moved on to ${sectionLabel(saved.current_stage as ProductionSection)}.`,
+    );
+    queryClient.removeQueries({ queryKey: ['job', id] });
+    navigate('/jobs');
+    return true;
+  };
+
   const invalidateUnified = () => {
+    queryClient.invalidateQueries({ queryKey: ['job-stages'] });
     queryClient.invalidateQueries({ queryKey: ['jobs'] });
     queryClient.invalidateQueries({ queryKey: ['job'] });
     queryClient.invalidateQueries({ queryKey: ['materials'] });
@@ -559,8 +581,9 @@ export default function JobForm() {
     },
     onSuccess: (saved) => {
       message.success(isEdit ? 'Job updated' : 'Job created');
-      if (isEdit) queryClient.setQueryData(['job', id], saved);
       invalidateUnified();
+      if (isEdit && leaveIfHandedOver(saved)) return;
+      if (isEdit) queryClient.setQueryData(['job', id], saved);
       if (isEdit) {
         refetchLogs();
       } else {
@@ -626,8 +649,9 @@ export default function JobForm() {
     },
     onSuccess: (data, vars) => {
       message.success(`${sectionLabel(vars.section)} saved`);
-      queryClient.setQueryData(['job', id], data);
       invalidateUnified();
+      if (leaveIfHandedOver(data as unknown as PrintJob)) return;
+      queryClient.setQueryData(['job', id], data);
       refetchLogs();
       // After a status change, expand whichever section is now 'in_progress'
       // (auto-promoted by the backend) and collapse the others. If none are
@@ -854,6 +878,17 @@ export default function JobForm() {
   }, [job]);
 
   if (isEdit && isLoading) return <Spin style={{ display: 'block', margin: '100px auto' }} />;
+  if (isEdit && jobLoadFailed) {
+    const forbidden = (jobLoadError as { response?: { status?: number } })?.response?.status === 403;
+    return (
+      <Result
+        status={forbidden ? '403' : 'error'}
+        title={forbidden ? 'This job card is not at one of your stages' : 'Could not load this job card'}
+        subTitle={forbidden ? 'You can open job cards that are waiting on the production stages assigned to you.' : undefined}
+        extra={<Button type="primary" onClick={() => navigate('/jobs')}>Back to job cards</Button>}
+      />
+    );
+  }
 
   const customers = customersData?.items || [];
 
@@ -886,7 +921,7 @@ export default function JobForm() {
     section,
     children,
   }) => {
-    const editable = sectionStatuses[section] === 'in_progress';
+    const editable = sectionStatuses[section] === 'in_progress' && canWorkOn(section);
     return (
       <fieldset
         disabled={!editable}
@@ -944,7 +979,7 @@ export default function JobForm() {
         <Select
           options={STATUS_OPTIONS}
           placeholder="Set status"
-          disabled={isLocked || sectionSaveMut.isPending}
+          disabled={isLocked || sectionSaveMut.isPending || !canWorkOn(section)}
           loading={sectionSaveMut.isPending}
           onChange={(val) => {
             // Auto-save the section as soon as the status changes — no extra button click.
@@ -2023,7 +2058,11 @@ export default function JobForm() {
           style={{ marginBottom: 12 }}
           type="info"
           showIcon
-          message="Operator view: party and job details are read-only. You can update cutting, materials, and production."
+          message={
+            job?.current_stage && myStages.includes(job.current_stage)
+              ? `You are working on the ${sectionLabel(job.current_stage as ProductionSection)} stage. Everything else on this job card is read-only.`
+              : 'Operator view: this job card is read-only for you.'
+          }
         />
       )}
 

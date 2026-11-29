@@ -5,6 +5,8 @@ export interface User {
   email: string;
   full_name: string;
   role: 'super_admin' | 'admin' | 'manager' | 'operator';
+  /** Stages an operator works on; operators only see job cards waiting on these. */
+  production_stages: ProductionSection[];
   is_active: boolean;
   created_at: string;
 }
@@ -133,6 +135,8 @@ export interface JobMaterialAllocation {
 export interface PrintJob {
   id: number;
   job_number: number;
+  /** Stage the job card is waiting on, 'done' once every stage is complete. */
+  current_stage?: ProductionSection | 'done' | null;
   order_id: number | null;
   order_number: number | null;
   date: string;
@@ -250,6 +254,12 @@ export type ProductionSection =
   | 'final_cutting'
   | 'packing'
   | 'transport';
+
+export interface StageSummary {
+  /** True for operators: only their own stages are listed. */
+  restricted: boolean;
+  stages: { stage: ProductionSection | 'done'; count: number }[];
+}
 
 export interface MaterialCalcSuggestion {
   material_id: number | null;

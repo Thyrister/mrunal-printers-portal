@@ -1,17 +1,44 @@
 import { useState } from 'react';
-import { Card, Typography, Form, Input, Button, Table, Modal, Select, InputNumber, Tabs, message, Popconfirm, Space } from 'antd';
+import { Card, Typography, Form, Input, Button, Table, Modal, Select, InputNumber, Tabs, message, Popconfirm, Space, Tag } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined, UserAddOutlined, LockOutlined, StopOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { authApi } from '../../api/auth';
 import { useAuth } from '../../context/AuthContext';
-import type { User, DropdownOption } from '../../types';
+import type { User, DropdownOption, ProductionSection } from '../../types';
+import { SECTION_LABELS, SECTION_ORDER } from '../../constants/productionSections';
 import api from '../../api/client';
+
+const STAGE_OPTIONS = SECTION_ORDER.map((s) => ({ label: SECTION_LABELS[s], value: s }));
+
+const ASSIGNABLE_ROLES = [
+  { label: 'Admin', value: 'admin' },
+  { label: 'Manager', value: 'manager' },
+  { label: 'Operator', value: 'operator' },
+];
+
+const ROLE_LABELS: Record<string, string> = {
+  super_admin: 'Super Admin', admin: 'Admin', manager: 'Manager', operator: 'Operator',
+};
+
+function StageTags({ user }: { user: User }) {
+  if (user.role !== 'operator') return <Typography.Text type="secondary">All job cards</Typography.Text>;
+  if (user.production_stages.length === 0) return <Tag color="warning">No stages assigned</Tag>;
+  return (
+    <Space size={[4, 4]} wrap>
+      {user.production_stages.map((s) => <Tag key={s}>{SECTION_LABELS[s]}</Tag>)}
+    </Space>
+  );
+}
 
 export default function Settings() {
   const queryClient = useQueryClient();
   const { user: currentUser } = useAuth();
   const [userModal, setUserModal] = useState(false);
   const [userForm] = Form.useForm();
+  const [editForm] = Form.useForm();
+  const [editing, setEditing] = useState<User | null>(null);
+  const newUserRole = Form.useWatch('role', userForm);
+  const editRole = Form.useWatch('role', editForm);
   const [pwForm] = Form.useForm();
 
   const { data: users } = useQuery({ queryKey: ['users'], queryFn: authApi.listUsers });
@@ -25,6 +52,17 @@ export default function Settings() {
       queryClient.invalidateQueries({ queryKey: ['users'] });
     },
     onError: (e: any) => message.error(e.response?.data?.detail || 'Failed'),
+  });
+
+  const updateUserMut = useMutation({
+    mutationFn: ({ id, ...data }: { id: number; full_name: string; role: string; production_stages?: ProductionSection[] }) =>
+      authApi.updateUser(id, data),
+    onSuccess: () => {
+      message.success('User updated');
+      setEditing(null);
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+    },
+    onError: (e: any) => message.error(e.response?.data?.detail || 'Failed to update user'),
   });
 
   const setUserActiveMut = useMutation({
@@ -129,29 +167,49 @@ export default function Settings() {
                   dataSource={users || []}
                   rowKey="id"
                   pagination={false}
-                  scroll={{ x: 500 }}
+                  scroll={{ x: 700 }}
                   columns={[
                     { title: 'Name', dataIndex: 'full_name' },
                     { title: 'Email', dataIndex: 'email' },
-                    { title: 'Role', dataIndex: 'role', render: (v: string) => v === 'super_admin' ? 'Super Admin' : v.charAt(0).toUpperCase() + v.slice(1) },
+                    { title: 'Role', dataIndex: 'role', render: (v: string) => ROLE_LABELS[v] ?? v },
+                    {
+                      title: 'Sees job cards at',
+                      key: 'stages',
+                      render: (_: unknown, r: User) => <StageTags user={r} />,
+                    },
                     { title: 'Active', dataIndex: 'is_active', render: (v: boolean) => v ? 'Yes' : 'No' },
                     {
                       title: 'Actions',
                       key: 'actions',
-                      width: 120,
+                      width: 220,
                       render: (_: unknown, r: User) => (
-                        r.role === 'super_admin' || r.id === currentUser?.id ? null : r.is_active ? (
-                          <Popconfirm
-                            title="Deactivate this user?"
-                            description="They can no longer sign in. Their history is kept."
-                            onConfirm={() => setUserActiveMut.mutate({ id: r.id, active: false })}
-                          >
-                            <Button type="text" danger icon={<StopOutlined />} size="small">Deactivate</Button>
-                          </Popconfirm>
-                        ) : (
-                          <Button type="link" size="small" onClick={() => setUserActiveMut.mutate({ id: r.id, active: true })}>
-                            Reactivate
-                          </Button>
+                        r.role === 'super_admin' ? null : (
+                          <Space size={0}>
+                            <Button
+                              type="text"
+                              size="small"
+                              icon={<EditOutlined />}
+                              onClick={() => {
+                                setEditing(r);
+                                editForm.setFieldsValue({ full_name: r.full_name, role: r.role, production_stages: r.production_stages });
+                              }}
+                            >
+                              Edit
+                            </Button>
+                            {r.id === currentUser?.id ? null : r.is_active ? (
+                              <Popconfirm
+                                title="Deactivate this user?"
+                                description="They can no longer sign in. Their history is kept."
+                                onConfirm={() => setUserActiveMut.mutate({ id: r.id, active: false })}
+                              >
+                                <Button type="text" danger icon={<StopOutlined />} size="small">Deactivate</Button>
+                              </Popconfirm>
+                            ) : (
+                              <Button type="link" size="small" onClick={() => setUserActiveMut.mutate({ id: r.id, active: true })}>
+                                Reactivate
+                              </Button>
+                            )}
+                          </Space>
                         )
                       ),
                     },
@@ -231,16 +289,53 @@ export default function Settings() {
           <Form.Item name="email" label="Email" rules={[{ required: true, type: 'email' }]}>
             <Input placeholder="Email" />
           </Form.Item>
-          <Form.Item name="password" label="Password" rules={[{ required: true, min: 6 }]}>
-            <Input.Password placeholder="Min 6 characters" />
+          <Form.Item name="password" label="Password" rules={[{ required: true, min: 8 }]}>
+            <Input.Password placeholder="Min 8 characters" />
           </Form.Item>
           <Form.Item name="role" label="Role" rules={[{ required: true }]}>
-            <Select options={[
-              { label: 'Admin', value: 'admin' },
-              { label: 'Manager', value: 'manager' },
-              { label: 'Operator', value: 'operator' },
-            ].filter(() => true)} />
+            <Select options={ASSIGNABLE_ROLES} />
           </Form.Item>
+          {newUserRole === 'operator' && (
+            <Form.Item
+              name="production_stages"
+              label="Production stages"
+              extra="The operator sees and updates only the job cards currently waiting on these stages."
+            >
+              <Select mode="multiple" options={STAGE_OPTIONS} placeholder="Pick one or more stages" />
+            </Form.Item>
+          )}
+        </Form>
+      </Modal>
+
+      {/* Edit User Modal */}
+      <Modal
+        title={`Edit ${editing?.full_name ?? 'user'}`}
+        open={!!editing}
+        onCancel={() => setEditing(null)}
+        onOk={() => editForm.submit()}
+        confirmLoading={updateUserMut.isPending}
+        destroyOnClose
+      >
+        <Form
+          form={editForm}
+          layout="vertical"
+          onFinish={(v) => editing && updateUserMut.mutate({ id: editing.id, ...v })}
+        >
+          <Form.Item name="full_name" label="Full Name" rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="role" label="Role" rules={[{ required: true }]}>
+            <Select options={ASSIGNABLE_ROLES} disabled={editing?.id === currentUser?.id} />
+          </Form.Item>
+          {editRole === 'operator' && (
+            <Form.Item
+              name="production_stages"
+              label="Production stages"
+              extra="The operator sees and updates only the job cards currently waiting on these stages. With none selected they see no job cards."
+            >
+              <Select mode="multiple" options={STAGE_OPTIONS} placeholder="Pick one or more stages" />
+            </Form.Item>
+          )}
         </Form>
       </Modal>
 

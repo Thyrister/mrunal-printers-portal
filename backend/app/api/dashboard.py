@@ -7,15 +7,15 @@ from app.database import get_db
 from app.models.order import Order, OrderType, OrderStatus, JobStatus
 from app.models.customer import Customer
 from app.models.inventory import InventoryItem, MaterialPurchase
-from app.services.jobs import job_fields
-from app.api.deps import get_current_user
+from app.services.jobs import job_fields, job_scope
+from app.api.deps import forbid_operator, get_current_user
 from app.models.user import User
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
 
 @router.get("/summary")
-async def dashboard_summary(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def dashboard_summary(db: AsyncSession = Depends(get_db), user: User = Depends(forbid_operator)):
     now = datetime.now(timezone.utc)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     year_start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -125,7 +125,7 @@ async def dashboard_summary(db: AsyncSession = Depends(get_db), user: User = Dep
 
 
 @router.get("/sales-by-month")
-async def sales_by_month(year: int = Query(None), db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def sales_by_month(year: int = Query(None), db: AsyncSession = Depends(get_db), user: User = Depends(forbid_operator)):
     target_year = year or datetime.now(timezone.utc).year
     months = []
     for m in range(1, 13):
@@ -152,8 +152,12 @@ async def sales_by_month(year: int = Query(None), db: AsyncSession = Depends(get
 
 @router.get("/jobs-summary")
 async def jobs_summary(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    conds = [Order.job_number.is_not(None)]
+    scope = job_scope(user)
+    if scope is not None:
+        conds.append(scope)
     counts = dict((await db.execute(
-        select(Order.job_status, func.count(Order.id)).where(Order.job_number.is_not(None)).group_by(Order.job_status)
+        select(Order.job_status, func.count(Order.id)).where(*conds).group_by(Order.job_status)
     )).all())
     return {status.value: counts.get(status, counts.get(status.value, 0)) for status in JobStatus}
 
@@ -161,8 +165,10 @@ async def jobs_summary(db: AsyncSession = Depends(get_db), user: User = Depends(
 @router.get("/overdue-jobs")
 async def overdue_jobs(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     now = datetime.now(timezone.utc)
+    scope = job_scope(user)
     result = await db.execute(
         select(Order).where(
+            *([scope] if scope is not None else []),
             Order.job_number.is_not(None),
             Order.deliver_by_date < now,
             Order.job_status.in_([JobStatus.CREATED, JobStatus.IN_PRODUCTION]),
@@ -172,7 +178,7 @@ async def overdue_jobs(db: AsyncSession = Depends(get_db), user: User = Depends(
 
 
 @router.get("/material-status")
-async def material_status(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def material_status(db: AsyncSession = Depends(get_db), user: User = Depends(forbid_operator)):
     result = await db.execute(select(InventoryItem).order_by(InventoryItem.name))
     materials = result.scalars().all()
     return [{
@@ -190,7 +196,7 @@ async def material_status(db: AsyncSession = Depends(get_db), user: User = Depen
 async def orders_heatmap(
     days: int = Query(90, ge=7, le=365),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(forbid_operator),
 ):
     """Return order counts grouped by date and status for heatmap visualization."""
     now = datetime.now(timezone.utc)
@@ -219,7 +225,7 @@ async def orders_heatmap(
 
 
 @router.get("/delivery-tracker")
-async def delivery_tracker(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def delivery_tracker(db: AsyncSession = Depends(get_db), user: User = Depends(forbid_operator)):
     """Return active orders grouped by delivery status: overdue, due_today, due_this_week, upcoming."""
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)

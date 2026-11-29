@@ -7,7 +7,7 @@ Every table is truncated before each test.
 import inspect
 import os
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 import pytest
 from sqlalchemy.engine import make_url
@@ -67,9 +67,10 @@ async def clean_db() -> None:
         await conn.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
 
 
-async def _make_user(email: str, role: str) -> User:
+async def _make_user(email: str, role: str, stages: list[str] | None = None) -> User:
     async with async_session() as db:
-        user = User(email=email, hashed_password=hash_password("Password@123"), full_name=email.split("@")[0], role=role)
+        user = User(email=email, hashed_password=hash_password("Password@123"), full_name=email.split("@")[0],
+                    role=role, production_stages=stages or [])
         db.add(user)
         await db.commit()
         await db.refresh(user)
@@ -96,7 +97,27 @@ async def manager() -> AsyncIterator[httpx.AsyncClient]:
         yield c
 
 
+ALL_STAGES = ["printing", "uv", "lamination", "aqua", "punching", "pasting",
+              "coating", "final_cutting", "packing", "transport"]
+
+
 @pytest.fixture
 async def operator() -> AsyncIterator[httpx.AsyncClient]:
-    async with _client(await _make_user("operator@test.local", "operator")) as c:
+    """An operator assigned every production stage."""
+    async with _client(await _make_user("operator@test.local", "operator", ALL_STAGES)) as c:
         yield c
+
+
+@pytest.fixture
+async def stage_operator() -> AsyncIterator[Callable[..., httpx.AsyncClient]]:
+    """Make an operator limited to the given stages: ``await make("printing", "uv")``."""
+    clients: list[httpx.AsyncClient] = []
+
+    async def make(*stages: str, name: str = "stage") -> httpx.AsyncClient:
+        client = _client(await _make_user(f"{name}-{len(clients)}@test.local", "operator", list(stages)))
+        clients.append(client)
+        return client
+
+    yield make
+    for c in clients:
+        await c.aclose()

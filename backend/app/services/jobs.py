@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import DomainError
@@ -14,6 +14,7 @@ from app.domain import permissions, workflows
 from app.domain.pricing import apply_sale_totals, coating_type_from_hsl
 from app.domain.production import (
     DERIVED_QTY_FIELDS,
+    DONE_STAGE,
     PRODUCTION_SECTIONS,
     STAGE_FIELDS,
     STAGE_OUTPUT,
@@ -29,6 +30,7 @@ from app.models.customer import Customer
 from app.models.inventory import InventoryItem, JobMaterialAllocation
 from app.models.order import JobStatus, Order, OrderStatus, OrderType
 from app.models.print_job import PrintJobUpdateLog
+from app.models.user import User
 from app.schemas.order import has_printing
 from app.schemas.print_job import SECTION_FIELDS, PrintJobCreate, PrintJobUpdate
 from app.services import inventory
@@ -172,6 +174,38 @@ def job_fields(order: Order) -> dict[str, Any]:
     for sec in PRODUCTION_SECTIONS:
         data[f"{sec}_status"] = section_status(order, sec)
     return data
+
+
+def job_scope(user: User) -> ColumnElement[bool] | None:
+    """SQL condition for the job cards the user may see; None means all of them.
+    Mirrors permissions.can_view_job."""
+    if not permissions.is_operator(user):
+        return None
+    return and_(
+        Order.current_stage.in_(sorted(permissions.operator_stages(user))),
+        Order.job_status.in_(sorted(workflows.EDITABLE_JOB_STATUSES)),
+    )
+
+
+async def stage_summary(db: AsyncSession, user: User) -> dict[str, Any]:
+    """Job cards waiting on each stage, limited to what the user may see."""
+    scope = job_scope(user)
+    stmt = (
+        select(Order.current_stage, func.count(Order.id))
+        .where(Order.job_number.is_not(None), Order.current_stage.is_not(None))
+        .group_by(Order.current_stage)
+    )
+    if scope is not None:
+        stmt = stmt.where(scope)
+    counts = dict((await db.execute(stmt)).all())
+    if permissions.is_operator(user):
+        stages = [s for s in PRODUCTION_SECTIONS if s in permissions.operator_stages(user)]
+    else:
+        stages = [*PRODUCTION_SECTIONS, DONE_STAGE]
+    return {
+        "restricted": permissions.is_operator(user),
+        "stages": [{"stage": s, "count": counts.get(s, 0)} for s in stages],
+    }
 
 
 async def job_out(db: AsyncSession, order: Order) -> dict[str, Any]:
@@ -324,7 +358,10 @@ async def update_job(db: AsyncSession, actor: Actor, job_id: int, data: PrintJob
     if update_data.get("wastage_allowance") is None:
         update_data.pop("wastage_allowance", None)
 
-    permissions.ensure_can_edit_job_fields(actor.user.role, update_data.keys(), SECTION_FIELDS["information"])
+    changed = set(update_data) | ({"materials"} if materials_changed else set())
+    permissions.ensure_can_edit_job_fields(
+        actor.user, order, changed, SECTION_FIELDS.get(order.current_stage or "", ()),
+    )
 
     tracked = set(update_data) | set(DERIVED_QTY_FIELDS) | {"sheet_quantity", "coating_type"}
     old_snapshot = {k: get_job_field(order, k) for k in tracked}
@@ -419,8 +456,7 @@ async def update_job(db: AsyncSession, actor: Actor, job_id: int, data: PrintJob
 async def change_job_status(db: AsyncSession, actor: Actor, job_id: int, target: str) -> Order:
     order = await lock_order(db, job_id, job_only=True)
     workflows.ensure_job_transition(order.job_status, target)
-    if target == JobStatus.CANCELLED:
-        permissions.ensure_can_cancel_job(actor.user.role)
+    permissions.ensure_can_change_job_status(actor.user, target)
 
     old_status = order.job_status
     order.job_status = target

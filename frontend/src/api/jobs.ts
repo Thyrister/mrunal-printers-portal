@@ -4,12 +4,14 @@ import type {
   PaginatedResponse,
   MaterialCalcResponse,
   JobUpdateLogEntry,
+  StageSummary,
 } from '../types';
 import type { EditBase } from './editConflict';
 
 export const jobsApi = {
-  list: (params: { page?: number; page_size?: number; status?: string; search?: string; order_id?: number }) =>
+  list: (params: { page?: number; page_size?: number; status?: string; stage?: string; search?: string; order_id?: number }) =>
     api.get<PaginatedResponse<PrintJob>>('/jobs', { params }).then((r) => r.data),
+  stages: () => api.get<StageSummary>('/jobs/stages').then((r) => r.data),
   get: (id: number) => api.get<PrintJob>(`/jobs/${id}`).then((r) => r.data),
   create: (data: Partial<PrintJob>) => api.post<PrintJob>('/jobs', data).then((r) => r.data),
   update: (id: number, data: Partial<PrintJob>, base?: EditBase) =>

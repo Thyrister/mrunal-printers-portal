@@ -113,7 +113,18 @@ npm run build           # output in frontend/dist — serve as a static site wit
 |---|---|
 | `super_admin`, `admin` | Everything, including Cost Calculator, Activity Logs and user management |
 | `manager` | Everything except Cost Calculator and Activity Logs |
-| `operator` | Print Jobs and Settings only |
+| `operator` | Job Cards and Settings only, limited to their production stages (below) |
+
+### Production stages
+
+An operator is assigned production stages (printing, UV, lamination, ... transport)
+under **Settings → User Management**. On **Job Cards** (shown as "My Job Cards") they get a
+list of the job cards currently waiting on their stages, one tab per stage with a count.
+They can open and update only those, and only that stage's own fields; the rest of the job
+card (party details, cutting, materials) is read-only. When they complete their stage the job
+card moves to the next stage and leaves their list. An operator with no stages sees nothing.
+Overall job status (start, cancel, deliver) and billing stay with admins and managers.
+Admins and managers see every job card and can filter by stage.
 
 ## Notes
 
