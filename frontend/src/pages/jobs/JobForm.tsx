@@ -40,6 +40,7 @@ import {
 import { useNavigate, useParams, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { jobsApi } from '../../api/jobs';
+import { handleEditConflict, pickBase } from '../../api/editConflict';
 import { ordersApi } from '../../api/orders';
 import { customersApi } from '../../api/customers';
 import { inventoryApi } from '../../api/inventory';
@@ -524,6 +525,20 @@ export default function JobForm() {
     return payload as Partial<PrintJob>;
   };
 
+  // The job as loaded from the server; the form is re-filled from it on every fetch.
+  const loadedJob = useMemo(
+    () =>
+      job && {
+        ...(job as unknown as Record<string, unknown>),
+        materials: (job.materials || []).map((m) => ({
+          material_id: m.material_id,
+          quantity_assigned: m.quantity_assigned,
+        })),
+      },
+    [job],
+  );
+  const reloadJob = () => queryClient.invalidateQueries({ queryKey: ['job', id] });
+
   const invalidateUnified = () => {
     queryClient.invalidateQueries({ queryKey: ['jobs'] });
     queryClient.invalidateQueries({ queryKey: ['job'] });
@@ -538,10 +553,13 @@ export default function JobForm() {
   const saveMut = useMutation({
     mutationFn: async (values: Record<string, unknown>) => {
       const payload = buildPayload(values);
-      return isEdit ? jobsApi.update(Number(id), payload) : jobsApi.create(payload);
+      return isEdit
+        ? jobsApi.update(Number(id), payload, pickBase(loadedJob, payload))
+        : jobsApi.create(payload);
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       message.success(isEdit ? 'Job updated' : 'Job created');
+      if (isEdit) queryClient.setQueryData(['job', id], saved);
       invalidateUnified();
       if (isEdit) {
         refetchLogs();
@@ -550,8 +568,10 @@ export default function JobForm() {
         navigate('/jobs');
       }
     },
-    onError: (e: { response?: { data?: { detail?: string } } }) =>
-      message.error(e.response?.data?.detail || 'Failed to save'),
+    onError: (e: { response?: { data?: { detail?: string } } }) => {
+      if (handleEditConflict(e, reloadJob)) return;
+      message.error(e.response?.data?.detail || 'Failed to save');
+    },
   });
 
   // Save only one section's fields (uses the same PUT endpoint with a partial payload).
@@ -602,10 +622,11 @@ export default function JobForm() {
         partial.wastage_allowance = v.wastage_allowance;
       }
       partial[`${section}_status`] = nextStatus;
-      return jobsApi.update(Number(id), partial as Partial<PrintJob>);
+      return jobsApi.update(Number(id), partial as Partial<PrintJob>, pickBase(loadedJob, partial));
     },
     onSuccess: (data, vars) => {
       message.success(`${sectionLabel(vars.section)} saved`);
+      queryClient.setQueryData(['job', id], data);
       invalidateUnified();
       refetchLogs();
       // After a status change, expand whichever section is now 'in_progress'
@@ -628,8 +649,10 @@ export default function JobForm() {
         }
       }, 80);
     },
-    onError: (e: { response?: { data?: { detail?: string } }; message?: string }) =>
-      message.error(e.response?.data?.detail || e.message || 'Failed to save section'),
+    onError: (e: { response?: { data?: { detail?: string } }; message?: string }) => {
+      if (handleEditConflict(e, reloadJob)) return;
+      message.error(e.response?.data?.detail || e.message || 'Failed to save section');
+    },
   });
 
   // Auto-calc materials based on the current Cutting form values.

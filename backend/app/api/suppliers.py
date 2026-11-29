@@ -82,10 +82,10 @@ async def create_supplier(data: SupplierCreate, request: Request, db: AsyncSessi
     supplier = Supplier(**payload)
     supplier.materials = await _resolve_materials(db, material_ids)
     db.add(supplier)
-    await db.commit()
-    await db.refresh(supplier)
+    await db.flush()
     await log_audit(db, "suppliers", supplier.id, "CREATE", user=user, request=request, entity_name=supplier.name, new_values=payload, description=f"Created supplier '{supplier.name}'")
     await db.commit()
+    await db.refresh(supplier)
     return supplier
 
 
@@ -103,10 +103,10 @@ async def update_supplier(supplier_id: int, data: SupplierUpdate, request: Reque
         setattr(supplier, key, value)
     if material_ids is not None:
         supplier.materials = await _resolve_materials(db, material_ids)
-    await db.commit()
-    await db.refresh(supplier)
+    await db.flush()
     await log_audit(db, "suppliers", supplier.id, "UPDATE", user=user, request=request, entity_name=supplier.name, old_values=old_values, new_values=update_data, description=f"Updated supplier '{supplier.name}'")
     await db.commit()
+    await db.refresh(supplier)
     return supplier
 
 

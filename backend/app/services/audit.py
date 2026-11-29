@@ -5,11 +5,36 @@ with request context (IP, user-agent) so super-admins can audit system usage.
 
 Backward-compatible signature — older callers that pass positional args still work.
 """
+from dataclasses import dataclass
 from typing import Any
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.settings import AuditLog
 from app.models.user import User
+
+
+@dataclass(frozen=True)
+class Actor:
+    """The signed-in user and where the request came from."""
+
+    user: User
+    ip_address: str | None = None
+    user_agent: str | None = None
+
+    @classmethod
+    def from_request(cls, user: User, request: Request | None) -> "Actor":
+        return cls(user, *_request_origin(request))
+
+
+def _request_origin(request: Request | None) -> tuple[str | None, str | None]:
+    if request is None:
+        return None, None
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        ip = forwarded.split(",")[0].strip()
+    else:
+        ip = request.client.host if request.client else None
+    return ip, (request.headers.get("user-agent") or "")[:500] or None
 
 
 def _safe_json(value: Any) -> Any:
@@ -44,6 +69,7 @@ async def log_audit(
     description: str | None = None,
     user_email: str | None = None,
     user_role: str | None = None,
+    actor: Actor | None = None,
 ) -> None:
     """Persist an activity log entry.
 
@@ -53,22 +79,17 @@ async def log_audit(
     derived from ``user`` (useful for failed-login attempts where the user
     object may not exist but the entered email should still be recorded).
     """
+    if actor is not None:
+        user = actor.user
+        ip_address, user_agent = actor.ip_address, actor.user_agent
+    else:
+        ip_address, user_agent = _request_origin(request)
     if user is not None:
         user_id = user.id
         if user_email is None:
             user_email = user.email
         if user_role is None:
             user_role = user.role
-
-    ip_address: str | None = None
-    user_agent: str | None = None
-    if request is not None:
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            ip_address = forwarded.split(",")[0].strip()
-        elif request.client:
-            ip_address = request.client.host
-        user_agent = (request.headers.get("user-agent") or "")[:500] or None
 
     entry = AuditLog(
         table_name=table_name,

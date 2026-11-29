@@ -7,7 +7,7 @@ from app.database import get_db
 from app.models.order import Order, OrderType, OrderStatus, JobStatus
 from app.models.customer import Customer
 from app.models.inventory import InventoryItem, MaterialPurchase
-from app.api.jobs import serialize_job_fields
+from app.services.jobs import job_fields
 from app.api.deps import get_current_user
 from app.models.user import User
 
@@ -171,7 +171,7 @@ async def overdue_jobs(db: AsyncSession = Depends(get_db), user: User = Depends(
             Order.job_status.in_([JobStatus.CREATED, JobStatus.IN_PRODUCTION]),
         ).order_by(Order.deliver_by_date)
     )
-    return [serialize_job_fields(j) for j in result.scalars().all()]
+    return [job_fields(j) for j in result.scalars().all()]
 
 
 @router.get("/material-status")

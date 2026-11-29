@@ -4,6 +4,7 @@ import { NodeIndexOutlined, DeleteOutlined, PlusOutlined, FileTextOutlined } fro
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ordersApi, type OrderCreatePayload } from '../../api/orders';
+import { handleEditConflict, pickBase } from '../../api/editConflict';
 import type { BillingOption, Customer, Order } from '../../types';
 import { customersApi } from '../../api/customers';
 import { suppliersApi } from '../../api/suppliers';
@@ -34,6 +35,58 @@ type PurchaseLine = {
   unit_price?: number;
 };
 
+const toPurchaseLines = (order: Order): PurchaseLine[] =>
+  (order.items || []).filter((it) => it.material_id).map((it, idx) => ({
+    key: `existing-${it.id ?? idx}`,
+    material_id: it.material_id ?? undefined,
+    description: it.description ?? undefined,
+    quantity: Number(it.quantity),
+    unit_price: Number(it.unit_price),
+  }));
+
+function buildOrderPayload(values: any, purchaseLines: PurchaseLine[]): OrderCreatePayload {
+  const isPurchase = values.order_type === 'purchase';
+  const items = isPurchase
+    ? purchaseLines.map((l) => ({
+        material_id: l.material_id!,
+        description: l.description?.trim() || null,
+        quantity: Number(l.quantity),
+        unit_price: Number(l.unit_price),
+      }))
+    : [];
+  return {
+    order_type: values.order_type,
+    customer_id: !isPurchase ? values.customer_id : null,
+    supplier_id: isPurchase ? values.supplier_id : null,
+    order_date: values.order_date.toISOString(),
+    po_number: values.po_number || null,
+    job_name: !isPurchase ? (values.job_name?.trim() || null) : null,
+    job_description: !isPurchase ? (values.job_description || null) : null,
+    job_size: !isPurchase ? (values.job_size || null) : null,
+    printing: !isPurchase ? (values.printing || null) : null,
+    printing_front: !isPurchase && hasPrinting(values.printing) ? (values.printing_front ?? null) : null,
+    printing_back: !isPurchase && hasPrinting(values.printing) ? (values.printing_back ?? null) : null,
+    surface_finishing: !isPurchase ? (values.surface_finishing || []) : [],
+    punching: !isPurchase ? (values.punching || []) : [],
+    pasting: !isPurchase ? (values.pasting || []) : [],
+    hsl_coating: !isPurchase && (String(values.job_description || '').trim().toLowerCase() === 'blister card' || (values.hsl_coating || []).length > 0)
+      ? (values.hsl_coating || [])
+      : [],
+    paper_type: !isPurchase ? (values.paper_type || null) : null,
+    gsm: !isPurchase ? (values.gsm || null) : null,
+    ups: !isPurchase ? (values.ups || null) : null,
+    qty: !isPurchase ? (values.qty || null) : null,
+    sheet_quantity: !isPurchase ? (values.sheet_quantity || null) : null,
+    rate: !isPurchase ? (values.rate || null) : null,
+    billing_options: values.billing_options || [],
+    tax_rate: (values.billing_options || []).includes('with_gst') ? Number(values.gst_rate) : 0,
+    received_date: values.received_date ? values.received_date.toISOString() : null,
+    deliver_by_date: values.deliver_by_date ? values.deliver_by_date.toISOString() : null,
+    notes: values.notes,
+    items,
+  };
+}
+
 export default function OrderForm() {
   const { id } = useParams();
   const isEdit = Boolean(id);
@@ -43,6 +96,8 @@ export default function OrderForm() {
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
   const [pipelineOpen, setPipelineOpen] = useState(false);
+  // What a save would have sent right after the order loaded.
+  const loadedPayload = useRef<Record<string, unknown> | null>(null);
 
   // Google Form lookup (new sales orders only)
   const [phoneQuery, setPhoneQuery] = useState('');
@@ -173,17 +228,9 @@ export default function OrderForm() {
         deliver_by_date: order.deliver_by_date ? dayjs(order.deliver_by_date) : null,
         notes: order.notes,
       });
-      if (order.order_type === 'purchase') {
-        setPurchaseLines(
-          (order.items || []).filter((it) => it.material_id).map((it, idx) => ({
-            key: `existing-${it.id ?? idx}`,
-            material_id: it.material_id ?? undefined,
-            description: it.description ?? undefined,
-            quantity: Number(it.quantity),
-            unit_price: Number(it.unit_price),
-          }))
-        );
-      }
+      const lines = order.order_type === 'purchase' ? toPurchaseLines(order) : [];
+      if (order.order_type === 'purchase') setPurchaseLines(lines);
+      loadedPayload.current = buildOrderPayload(form.getFieldsValue(true), lines) as unknown as Record<string, unknown>;
     }
   }, [order, form]);
 
@@ -294,7 +341,9 @@ export default function OrderForm() {
 
   const saveMut = useMutation({
     mutationFn: ({ payload }: { payload: OrderCreatePayload; artworkIds: string[] }) =>
-      isEdit ? ordersApi.update(Number(id), payload) : ordersApi.create(payload),
+      isEdit
+        ? ordersApi.update(Number(id), payload, pickBase(loadedPayload.current, payload))
+        : ordersApi.create(payload),
     onSuccess: async (saved: Order, vars) => {
       message.success(isEdit ? 'Order updated' : 'Order created. You can now upload attachments below.');
       if (!isEdit && vars.artworkIds.length > 0) {
@@ -321,7 +370,10 @@ export default function OrderForm() {
         navigate(`/orders/${saved.id}/edit?type=${saved.order_type}`);
       }
     },
-    onError: (e: any) => message.error(e.response?.data?.detail || 'Failed to save'),
+    onError: (e: any) => {
+      if (handleEditConflict(e, () => queryClient.invalidateQueries({ queryKey: ['order', id] }))) return;
+      message.error(e.response?.data?.detail || 'Failed to save');
+    },
   });
 
   const onFinish = (values: any) => {
@@ -371,46 +423,10 @@ export default function OrderForm() {
       }
     }
 
-    const items = isPurchase
-      ? purchaseLines.map((l) => ({
-          material_id: l.material_id!,
-          description: l.description?.trim() || null,
-          quantity: Number(l.quantity),
-          unit_price: Number(l.unit_price),
-        }))
-      : [];
-
-    saveMut.mutate({ artworkIds: isEdit ? [] : selectedArtworkIds, payload: {
-      order_type: values.order_type,
-      customer_id: !isPurchase ? values.customer_id : null,
-      supplier_id: isPurchase ? values.supplier_id : null,
-      order_date: values.order_date.toISOString(),
-      po_number: values.po_number || null,
-      job_name: !isPurchase ? (values.job_name?.trim() || null) : null,
-      job_description: !isPurchase ? (values.job_description || null) : null,
-      job_size: !isPurchase ? (values.job_size || null) : null,
-      printing: !isPurchase ? (values.printing || null) : null,
-      printing_front: !isPurchase && hasPrinting(values.printing) ? (values.printing_front ?? null) : null,
-      printing_back: !isPurchase && hasPrinting(values.printing) ? (values.printing_back ?? null) : null,
-      surface_finishing: !isPurchase ? (values.surface_finishing || []) : [],
-      punching: !isPurchase ? (values.punching || []) : [],
-      pasting: !isPurchase ? (values.pasting || []) : [],
-      hsl_coating: !isPurchase && (String(values.job_description || '').trim().toLowerCase() === 'blister card' || (values.hsl_coating || []).length > 0)
-        ? (values.hsl_coating || [])
-        : [],
-      paper_type: !isPurchase ? (values.paper_type || null) : null,
-      gsm: !isPurchase ? (values.gsm || null) : null,
-      ups: !isPurchase ? (values.ups || null) : null,
-      qty: !isPurchase ? (values.qty || null) : null,
-      sheet_quantity: !isPurchase ? (values.sheet_quantity || null) : null,
-      rate: !isPurchase ? (values.rate || null) : null,
-      billing_options: values.billing_options || [],
-      tax_rate: (values.billing_options || []).includes('with_gst') ? Number(values.gst_rate) : 0,
-      received_date: values.received_date ? values.received_date.toISOString() : null,
-      deliver_by_date: values.deliver_by_date ? values.deliver_by_date.toISOString() : null,
-      notes: values.notes,
-      items,
-    } });
+    saveMut.mutate({
+      artworkIds: isEdit ? [] : selectedArtworkIds,
+      payload: buildOrderPayload(values, purchaseLines),
+    });
   };
 
   if (isEdit && orderLoading) return <Spin style={{ display: 'block', margin: '100px auto' }} />;

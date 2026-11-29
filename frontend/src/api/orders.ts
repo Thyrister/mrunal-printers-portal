@@ -1,5 +1,6 @@
 import api from './client';
 import type { BillingOption, Order, PaginatedResponse, PaymentMethod } from '../types';
+import type { EditBase } from './editConflict';
 
 export interface OrderCreatePayload {
   order_type: 'sale' | 'purchase';
@@ -56,8 +57,8 @@ export const ordersApi = {
     api.get<PaginatedResponse<Order>>('/orders', { params }).then((r) => r.data),
   get: (id: number) => api.get<Order>(`/orders/${id}`).then((r) => r.data),
   create: (data: OrderCreatePayload) => api.post<Order>('/orders', data).then((r) => r.data),
-  update: (id: number, data: Partial<OrderCreatePayload>) =>
-    api.put<Order>(`/orders/${id}`, data).then((r) => r.data),
+  update: (id: number, data: Partial<OrderCreatePayload>, base?: EditBase) =>
+    api.put<Order>(`/orders/${id}`, base ? { ...data, base } : data).then((r) => r.data),
   confirm: (id: number) => api.post<Order>(`/orders/${id}/confirm`).then((r) => r.data),
   receive: (id: number) => api.post<Order>(`/orders/${id}/receive`).then((r) => r.data),
   complete: (id: number) => api.post<Order>(`/orders/${id}/complete`).then((r) => r.data),

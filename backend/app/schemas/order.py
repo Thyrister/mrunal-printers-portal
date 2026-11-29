@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 # Tick-box options on a sales order. Copied onto the print job when it is created.
@@ -205,6 +205,8 @@ class OrderUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
     assigned_to: int | None = None
     items: list[OrderItemCreate] | None = None
+    # Values the client loaded before editing; enables the three-way merge in services.merge.
+    base: dict[str, Any] | None = None
 
     @field_validator("surface_finishing")
     @classmethod

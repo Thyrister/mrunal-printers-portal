@@ -7,9 +7,12 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
 import os
 
 from app.config import settings
+from app.core.errors import DomainError
 from app.database import engine, async_session, Base
 from app.models.user import User, UserRole
 from app.models.inventory import InventoryItem
@@ -30,7 +33,6 @@ from app.api.attachments import router as attachments_router
 from app.api.activity_logs import router as activity_logs_router
 from app.api.cost_calculator import router as cost_calculator_router
 from app.api.public import router as public_router
-from app.api.flow import router as flow_router
 from app.api.google_forms import router as google_forms_router
 
 # Structured logging
@@ -173,6 +175,29 @@ app = FastAPI(
     redoc_url=None,
 )
 
+@app.exception_handler(DomainError)
+async def domain_error_handler(request: Request, exc: DomainError):
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, **exc.extra})
+
+
+@app.exception_handler(StaleDataError)
+async def stale_data_handler(request: Request, exc: StaleDataError):
+    logger.info(f"Concurrent update rejected on {request.method} {request.url.path}")
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": "This record was changed by someone else. Reload and try again."},
+    )
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(request: Request, exc: IntegrityError):
+    logger.warning(f"Integrity error on {request.method} {request.url.path}: {exc.orig}")
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": "This change conflicts with existing data and was not saved."},
+    )
+
+
 # Global exception handler — never leak stack traces
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -221,7 +246,6 @@ app.include_router(attachments_router, prefix="/api")
 app.include_router(activity_logs_router, prefix="/api")
 app.include_router(cost_calculator_router, prefix="/api")
 app.include_router(public_router, prefix="/api")
-app.include_router(flow_router, prefix="/api")
 app.include_router(google_forms_router, prefix="/api")
 
 

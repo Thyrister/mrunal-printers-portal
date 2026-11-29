@@ -1,9 +1,28 @@
 import enum
 from datetime import date, datetime
-from sqlalchemy import Date, String, DateTime, Numeric, Integer, ForeignKey, Text, func
+from decimal import Decimal
+from sqlalchemy import Date, String, DateTime, Numeric, Integer, ForeignKey, Text, event, func
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 from app.database import Base
+
+# Production rules live in app.domain.production; re-exported for existing imports.
+from app.domain.production import (  # noqa: F401
+    DERIVED_QTY_FIELDS,
+    PRODUCTION_SECTIONS,
+    STAGE_FIELDS,
+    STAGE_OUTPUT,
+    WASTAGE_SECTIONS,
+    active_sections,
+    allowance_trail,
+    coating_needs_thinner,
+    current_stage,
+    final_ready_qty_label,
+    finished_unit,
+    ready_qty_label,
+    recompute_production_chain,
+    sync_ready_qty,
+)
 
 
 class OrderType(str, enum.Enum):
@@ -34,153 +53,6 @@ class SectionStatus(str, enum.Enum):
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
-
-
-PRODUCTION_SECTIONS: tuple[str, ...] = (
-    "printing",
-    "uv",
-    "lamination",
-    "aqua",
-    "punching",
-    "pasting",
-    "coating",
-    "final_cutting",
-    "packing",
-    "transport",
-)
-
-WASTAGE_SECTIONS: tuple[str, ...] = (
-    "printing",
-    "uv",
-    "lamination",
-    "aqua",
-    "punching",
-    "pasting",
-    "coating",
-    "final_cutting",
-)
-
-STAGE_FIELDS: dict[str, tuple[str | None, str | None, str | None]] = {
-    "printing": (None, "printing_wastage", "printing_net_qty"),
-    "uv": ("uv_qty", "uv_wastage", "uv_net_qty"),
-    "lamination": ("lamination_qty", "lamination_wastage", "lamination_net_qty"),
-    "aqua": ("aqua_qty", "aqua_wastage", "aqua_net_qty"),
-    "punching": ("punching_qty", "punching_wastage", "punching_net_qty"),
-    "pasting": ("pasting_qty", "pasting_wastage", "pasting_net_qty"),
-    "coating": ("coating_qty", "coating_wastage", "coating_net_qty"),
-    "final_cutting": (None, "final_cutting_wastage", "final_qty"),
-    "packing": ("packing_qty", None, None),
-}
-
-STAGE_OUTPUT: dict[str, str] = {
-    "printing": "printing_net_qty",
-    "uv": "uv_net_qty",
-    "lamination": "lamination_net_qty",
-    "aqua": "aqua_net_qty",
-    "punching": "punching_net_qty",
-    "pasting": "pasting_net_qty",
-    "coating": "coating_net_qty",
-    "final_cutting": "ready_qty",
-}
-
-DERIVED_QTY_FIELDS: frozenset[str] = frozenset(
-    f for qty, _w, net in STAGE_FIELDS.values() for f in (qty, net) if f
-) | {"ready_qty"}
-
-
-def active_sections(order: "Order") -> tuple[str, ...]:
-    """Production sections this order's job card goes through.
-
-    UV/Drip, Lamination and Aqua each appear only when ticked on the order;
-    Pasting only when pasting options were selected. A section already started
-    remains visible."""
-    chosen = [v for v in (order.surface_finishing or []) if v != "none"]
-    skipped: set[str] = set()
-    for section, finish in (("uv", "uv_drip"), ("lamination", "lamination"), ("aqua", "aqua")):
-        if finish not in chosen and (getattr(order, f"{section}_status", None) or "pending") == "pending":
-            skipped.add(section)
-    if not [v for v in (order.pasting or []) if v != "none"] and (order.pasting_status or "pending") == "pending":
-        skipped.add("pasting")
-    return tuple(s for s in PRODUCTION_SECTIONS if s not in skipped)
-
-
-def finished_unit(job_description: str | None) -> str:
-    """The finished unit named by the sales order's Job Description.
-
-    Blister card → Card, Box Carton → Carton, Job Work (and anything else) → Sheet.
-    Final Cutting labels its output with this."""
-    text = (job_description or "").strip().lower()
-    if text == "blister card":
-        return "Card"
-    if text == "box carton":
-        return "Carton"
-    return "Sheet"
-
-
-def final_ready_qty_label(job_description: str | None) -> str:
-    return f"Final Ready {finished_unit(job_description)} Qty"
-
-
-def ready_qty_label(job_description: str | None) -> str:
-    return f"Ready {finished_unit(job_description)} Qty"
-
-
-def coating_needs_thinner(hsl_coating: list[str] | None) -> bool:
-    """Thinner is only used for solvent based coating. Water based coating (or
-    "None of the above") has no thinner. With no HSL Coating choice at all the
-    section keeps its original behaviour, so Thinner stays available."""
-    values = [v for v in (hsl_coating or []) if v]
-    if not values:
-        return True
-    return any("solvent" in v.lower() for v in values if v != "none")
-
-
-def allowance_trail(order: "Order", active: tuple[str, ...] | None = None) -> dict[str, dict[str, int]]:
-    """How the Wastage Allowance is consumed section by section."""
-    left = int(order.wastage_allowance or 0)
-    trail: dict[str, dict[str, int]] = {}
-    for sec in active if active is not None else active_sections(order):
-        available = left
-        wastage = int(getattr(order, f"{sec}_wastage", 0) or 0) if sec in WASTAGE_SECTIONS else 0
-        deducted = max(0, wastage - max(available, 0))
-        left = available - wastage
-        trail[sec] = {"available": available, "left": left, "deducted": deducted}
-    return trail
-
-
-def sync_ready_qty(order: "Order") -> None:
-    """Ready Sheet = Final Cutting sheets x cards per sheet (ups)."""
-    sheets = order.final_qty or 0
-    ups = order.ups or 0
-    order.ready_qty = sheets * ups if sheets > 0 and ups > 0 else None
-
-
-def recompute_production_chain(
-    order: "Order",
-    active: tuple[str, ...] | None = None,
-    closed: set[str] | None = None,
-) -> None:
-    """Carry sheet quantity through active production stages on the single order row."""
-    secs = active if active is not None else active_sections(order)
-    sync_ready_qty(order)
-    trail = allowance_trail(order, secs)
-    carried = order.sheet_quantity
-    for sec in secs:
-        qty_f, _wastage_f, net_f = STAGE_FIELDS.get(sec, (None, None, None))
-        if closed is not None:
-            locked = sec in closed
-        else:
-            locked = (getattr(order, f"{sec}_status", None) or "pending") == "completed"
-        if qty_f and not locked and carried not in (None, 0):
-            setattr(order, qty_f, carried)
-        qty_in = getattr(order, qty_f, None) if qty_f else carried
-        if net_f and not locked and qty_in:
-            setattr(order, net_f, max(0, int(qty_in) - trail[sec]["deducted"]))
-        if sec == "final_cutting":
-            sync_ready_qty(order)
-        out_f = STAGE_OUTPUT.get(sec)
-        if out_f:
-            carried = getattr(order, out_f, None)
 
 
 class Order(Base):
@@ -231,11 +103,15 @@ class Order(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    # Bumped on every UPDATE; a concurrent writer with an older value fails instead of overwriting.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
     # ── Job Card Header & Cutting ──
     job_number: Mapped[int | None] = mapped_column(Integer, unique=True, nullable=True, index=True)
     job_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     job_status: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    # Production stage the job is waiting on (see domain.production.current_stage). Kept in sync on flush.
+    current_stage: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     printing_size: Mapped[str | None] = mapped_column(String(100), nullable=True)
     full_size: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -325,6 +201,17 @@ class Order(Base):
         cascade="all, delete-orphan", order_by="PurchasePayment.paid_on, PurchasePayment.id",
     )
 
+    __mapper_args__ = {"version_id_col": version}
+
+
+@event.listens_for(Session, "before_flush")
+def _sync_current_stage(session: Session, _ctx, _instances) -> None:
+    for obj in (*session.new, *session.dirty):
+        if isinstance(obj, Order):
+            stage = current_stage(obj)
+            if obj.current_stage != stage:
+                obj.current_stage = stage
+
 
 class OrderItem(Base):
     __tablename__ = "order_items"
@@ -364,8 +251,9 @@ class PurchasePayment(Base):
 
 
 def amount_paid(order: "Order") -> float:
-    return round(sum(float(p.amount) for p in order.payments or []), 2)
+    return float(sum((Decimal(str(p.amount)) for p in order.payments or []), Decimal(0)))
 
 
 def balance_due(order: "Order") -> float:
-    return round(max(float(order.total or 0) - amount_paid(order), 0), 2)
+    due = Decimal(str(order.total or 0)) - Decimal(str(amount_paid(order)))
+    return float(max(due, Decimal(0)))

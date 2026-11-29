@@ -239,6 +239,18 @@ class PrintJobUpdate(BaseModel):
     packing_status: str | None = Field(default=None, max_length=20)
     transport_status: str | None = Field(default=None, max_length=20)
     materials: list[JobMaterialAllocationCreate] | None = None
+    # Values the client loaded before editing; enables the three-way merge in services.merge.
+    base: dict[str, Any] | None = None
+
+    @field_validator(
+        "printing_status", "uv_status", "punching_status", "lamination_status", "aqua_status",
+        "pasting_status", "coating_status", "final_cutting_status", "packing_status", "transport_status",
+    )
+    @classmethod
+    def section_status_known(cls, value: str | None) -> str | None:
+        if value is not None and value not in ("pending", "in_progress", "completed"):
+            raise ValueError("Section status must be pending, in_progress or completed")
+        return value
 
     @field_validator("surface_finishing")
     @classmethod

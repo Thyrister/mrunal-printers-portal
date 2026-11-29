@@ -7,6 +7,7 @@ from app.models.order import Order
 from app.models.settings import StockAdjustment
 from app.schemas.material import MaterialOut, MaterialCreate, MaterialPurchaseCreate, MaterialPurchaseOut, MaterialAdjust, MaterialDetailOut
 from app.api.deps import get_current_user, require_roles
+from app.services import stock
 from app.services.audit import log_audit
 from app.models.user import User
 
@@ -32,10 +33,10 @@ async def create_material(data: MaterialCreate, request: Request, db: AsyncSessi
         raise HTTPException(status_code=400, detail=f"Material '{data.name}' already exists")
     mat = InventoryItem(**data.model_dump())
     db.add(mat)
-    await db.commit()
-    await db.refresh(mat)
+    await db.flush()
     await log_audit(db, "inventory_items", mat.id, "CREATE", user=user, request=request, entity_name=mat.name, new_values=data.model_dump(), description=f"Created inventory item '{mat.name}'")
     await db.commit()
+    await db.refresh(mat)
     return _mat_out(mat)
 
 
@@ -121,11 +122,11 @@ async def record_purchase(material_id: int, data: MaterialPurchaseCreate, reques
         **dump,
     )
     db.add(purchase)
-    material.current_stock = float(material.current_stock) + data.quantity
-    await db.commit()
-    await db.refresh(purchase)
+    await stock.move_stock(db, material_id, data.quantity)
+    await db.flush()
     await log_audit(db, "material_purchases", purchase.id, "CREATE", user=user, request=request, entity_name=f"{material.name} purchase", new_values=data.model_dump(mode="json"), description=f"Recorded purchase of {data.quantity} {material.unit} of '{material.name}'")
     await db.commit()
+    await db.refresh(purchase)
     return _purchase_out(purchase)
 
 
@@ -136,22 +137,17 @@ async def adjust_stock(material_id: int, data: MaterialAdjust, request: Request,
     if not material:
         raise HTTPException(status_code=404, detail="Material not found")
 
-    if data.adjustment_type == "+":
-        material.current_stock = float(material.current_stock) + data.quantity
-    elif data.adjustment_type == "-":
-        material.current_stock = float(material.current_stock) - data.quantity
-    else:
+    if data.adjustment_type not in ("+", "-"):
         raise HTTPException(status_code=400, detail="adjustment_type must be '+' or '-'")
+    await stock.move_stock(db, material_id, data.quantity if data.adjustment_type == "+" else -data.quantity)
 
-    adj = StockAdjustment(
+    db.add(StockAdjustment(
         material_id=material_id,
         adjustment_type=data.adjustment_type,
         quantity=data.quantity,
         reason=data.reason,
         created_by=user.id,
-    )
-    db.add(adj)
-    await db.commit()
+    ))
     await log_audit(db, "inventory_items", material.id, "UPDATE", user=user, request=request, entity_name=material.name, new_values={"adjustment": f"{data.adjustment_type}{data.quantity}", "reason": data.reason}, description=f"Adjusted stock of '{material.name}' by {data.adjustment_type}{data.quantity} {material.unit} ({data.reason or 'no reason'})")
     await db.commit()
     return _mat_out(material)

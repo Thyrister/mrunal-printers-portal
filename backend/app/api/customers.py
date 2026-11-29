@@ -64,8 +64,7 @@ async def get_customer(customer_id: int, db: AsyncSession = Depends(get_db), use
 async def create_customer(data: CustomerCreate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     customer = Customer(**data.model_dump())
     db.add(customer)
-    await db.commit()
-    await db.refresh(customer)
+    await db.flush()
     await log_audit(
         db, "customers", customer.id, "CREATE",
         user=user, request=request,
@@ -74,6 +73,7 @@ async def create_customer(data: CustomerCreate, request: Request, db: AsyncSessi
         description=f"Created customer '{customer.name}'",
     )
     await db.commit()
+    await db.refresh(customer)
     return customer
 
 
@@ -88,8 +88,7 @@ async def update_customer(customer_id: int, data: CustomerUpdate, request: Reque
     update_data = data.model_dump(exclude_unset=True)
     for key, value in update_data.items():
         setattr(customer, key, value)
-    await db.commit()
-    await db.refresh(customer)
+    await db.flush()
     await log_audit(
         db, "customers", customer.id, "UPDATE",
         user=user, request=request,
@@ -98,6 +97,7 @@ async def update_customer(customer_id: int, data: CustomerUpdate, request: Reque
         description=f"Updated customer '{customer.name}'",
     )
     await db.commit()
+    await db.refresh(customer)
     return customer
 
 
