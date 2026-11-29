@@ -27,7 +27,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { notificationsApi } from '../api/notifications';
-import type { Notification } from '../types';
+import type { Notification, PermissionKey } from '../types';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 
@@ -39,11 +39,11 @@ const { useBreakpoint } = Grid;
 // Menu is grouped by department; Sales and Purchasing open as drop-downs.
 // Orders appear twice, pre-filtered, because sales and purchase orders belong
 // to different departments even though they share one screen.
-type NavLeaf = { key: string; icon: React.ReactNode; label: string; adminOnly?: boolean };
+type NavLeaf = { key: string; icon: React.ReactNode; label: string; permission?: PermissionKey };
 type NavSubmenu = { key: string; icon: React.ReactNode; label: string; children: NavLeaf[] };
 
-const dashboardItem: NavLeaf = { key: '/', icon: <DashboardOutlined />, label: 'Dashboard' };
-const inventoryItem: NavLeaf = { key: '/inventory', icon: <ExperimentOutlined />, label: 'Inventory' };
+const dashboardItem: NavLeaf = { key: '/', icon: <DashboardOutlined />, label: 'Dashboard', permission: 'dashboard.view' };
+const inventoryItem: NavLeaf = { key: '/inventory', icon: <ExperimentOutlined />, label: 'Inventory', permission: 'inventory.view' };
 const settingsItem: NavLeaf = { key: '/settings', icon: <SettingOutlined />, label: 'Settings' };
 
 const navSubmenus: NavSubmenu[] = [
@@ -52,11 +52,10 @@ const navSubmenus: NavSubmenu[] = [
     icon: <ShoppingCartOutlined />,
     label: 'Sales',
     children: [
-      { key: '/customers', icon: <TeamOutlined />, label: 'Customers' },
-      { key: '/orders?type=sale', icon: <ShoppingCartOutlined />, label: 'Sales Orders' },
-      { key: '/jobs', icon: <PrinterOutlined />, label: 'Job Card' },
-      { key: '/billing', icon: <FileTextOutlined />, label: 'Billing' },
-      { key: '/cost-calculator', icon: <CalculatorOutlined />, label: 'Cost Calculator', adminOnly: true },
+      { key: '/customers', icon: <TeamOutlined />, label: 'Customers', permission: 'customers.view' },
+      { key: '/orders?type=sale', icon: <ShoppingCartOutlined />, label: 'Sales Orders', permission: 'orders.view' },
+      { key: '/billing', icon: <FileTextOutlined />, label: 'Billing', permission: 'billing.view' },
+      { key: '/cost-calculator', icon: <CalculatorOutlined />, label: 'Cost Calculator', permission: 'costing.use' },
     ],
   },
   {
@@ -64,46 +63,42 @@ const navSubmenus: NavSubmenu[] = [
     icon: <ShopOutlined />,
     label: 'Purchasing',
     children: [
-      { key: '/suppliers', icon: <ShopOutlined />, label: 'Suppliers' },
-      { key: '/orders?type=purchase', icon: <ShoppingCartOutlined />, label: 'Purchase Orders' },
+      { key: '/suppliers', icon: <ShopOutlined />, label: 'Suppliers', permission: 'suppliers.view' },
+      { key: '/orders?type=purchase', icon: <ShoppingCartOutlined />, label: 'Purchase Orders', permission: 'orders.view' },
     ],
   },
 ];
 
 const toolItems: NavLeaf[] = [
-  { key: '/activity-logs', icon: <HistoryOutlined />, label: 'Activity Logs' },
+  { key: '/activity-logs', icon: <HistoryOutlined />, label: 'Activity Logs', permission: 'logs.view' },
 ];
 
 const leaf = ({ key, icon, label }: NavLeaf) => ({ key, icon, label });
 
-/** Ant Menu items for the sidebar. */
-function buildMenu(role: string | undefined): MenuProps['items'] {
-  if (role === 'operator') {
-    // Operators only ever touch print jobs.
-    return [
-      { type: 'group' as const, label: 'Production Planning', children: [
-        { key: '/jobs', icon: <PrinterOutlined />, label: 'Job Card' },
-      ]},
-      { type: 'divider' as const },
-      settingsItem,
-    ];
-  }
-
-  const isAdmin = role === 'super_admin' || role === 'admin';
-  const items: NonNullable<MenuProps['items']> = [leaf(dashboardItem)];
+/** Ant Menu items for the sidebar: only what the user's permissions allow. */
+function buildMenu(can: (p: PermissionKey) => boolean): MenuProps['items'] {
+  const allowed = (item: NavLeaf) => !item.permission || can(item.permission);
+  const jobCard = { key: '/jobs', icon: <PrinterOutlined />, label: can('jobs.view_all') ? 'Job Card' : 'My Job Cards' };
+  const items: NonNullable<MenuProps['items']> = [];
+  if (allowed(dashboardItem)) items.push(leaf(dashboardItem));
   for (const m of navSubmenus) {
-    items.push({
-      key: m.key,
-      icon: m.icon,
-      label: m.label,
-      children: m.children.filter((c) => isAdmin || !c.adminOnly).map(leaf),
-    });
+    // Job cards sit with Sales for everyone who can open them.
+    const children: NavLeaf[] = m.key === 'sales'
+      ? [...m.children.slice(0, 2), jobCard, ...m.children.slice(2)]
+      : m.children;
+    const visible = children.filter(allowed).map(leaf);
+    if (visible.length === 0) continue;
+    if (m.key === 'sales' && visible.length === 1 && visible[0]?.key === '/jobs') {
+      // Someone who only works on job cards gets them as a plain entry.
+      items.push({ type: 'group', label: 'Production Planning', children: visible });
+      continue;
+    }
+    items.push({ key: m.key, icon: m.icon, label: m.label, children: visible });
   }
-  items.push(leaf(inventoryItem));
+  if (allowed(inventoryItem)) items.push(leaf(inventoryItem));
   items.push({ type: 'divider' });
-  if (isAdmin) {
-    items.push({ type: 'group', label: 'Tools', children: toolItems.map(leaf) });
-  }
+  const tools = toolItems.filter(allowed);
+  if (tools.length) items.push({ type: 'group', label: 'Tools', children: tools.map(leaf) });
   items.push(leaf(settingsItem));
   return items;
 }
@@ -111,6 +106,7 @@ function buildMenu(role: string | undefined): MenuProps['items'] {
 /** Every selectable route key, flattened — used to resolve the highlight. */
 const allNavKeys: string[] = [
   dashboardItem.key,
+  '/jobs',
   ...navSubmenus.flatMap((m) => m.children.map((c) => c.key)),
   inventoryItem.key,
   ...toolItems.map((a) => a.key),
@@ -128,10 +124,10 @@ export default function AppLayout() {
   const isMobile = !screens.md; // < 768px
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, logout } = useAuth();
+  const { user, logout, can } = useAuth();
   const { isDark, toggle: toggleTheme } = useTheme();
   const queryClient = useQueryClient();
-  const menuItems = buildMenu(user?.role);
+  const menuItems = buildMenu(can);
 
   // Close drawer on route change
   useEffect(() => { setDrawerOpen(false); }, [location.pathname]);

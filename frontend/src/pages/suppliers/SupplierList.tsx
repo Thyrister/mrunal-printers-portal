@@ -14,8 +14,9 @@ export default function SupplierList() {
   const [materialId, setMaterialId] = useState<number | undefined>(undefined);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const isAdminOrSuper = user?.role === 'super_admin' || user?.role === 'admin';
+  const { can } = useAuth();
+  const canManage = can('suppliers.manage');
+  const canDelete = can('records.cancel');
 
   const { data, isLoading } = useQuery({
     queryKey: ['suppliers', page, search, materialId],
@@ -30,6 +31,7 @@ export default function SupplierList() {
   const { data: materialsData } = useQuery({
     queryKey: ['materials', 'filter-options'],
     queryFn: () => inventoryApi.list(),
+    enabled: can('inventory.view'),
   });
 
   const deleteMut = useMutation({
@@ -72,8 +74,8 @@ export default function SupplierList() {
       width: 120,
       render: (_: unknown, record: Supplier) => (
         <Space>
-          <Button type="text" icon={<EditOutlined />} onClick={() => navigate(`/suppliers/${record.id}/edit`)} />
-          {isAdminOrSuper && (
+          {canManage && <Button type="text" icon={<EditOutlined />} onClick={() => navigate(`/suppliers/${record.id}/edit`)} />}
+          {canDelete && (
             <Popconfirm title="Delete this supplier?" onConfirm={() => deleteMut.mutate(record.id)}>
               <Button type="text" danger icon={<DeleteOutlined />} />
             </Popconfirm>
@@ -92,9 +94,11 @@ export default function SupplierList() {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <Typography.Title level={4} style={{ margin: 0 }}>Suppliers</Typography.Title>
+        {canManage && (
         <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/suppliers/new')}>
           Add Supplier
         </Button>
+        )}
       </div>
       <Card bodyStyle={{ padding: 0 }}>
         <div style={{ padding: '16px 16px 0' }}>

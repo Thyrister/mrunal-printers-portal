@@ -5,7 +5,7 @@ from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.api.deps import require_roles
+from app.api.deps import require_permission
 from app.models.user import User
 from app.models.cost_calculation import CostCalculation, CostCalculatorRate
 from app.schemas.cost_calculator import (
@@ -17,7 +17,7 @@ from app.services.cost_calculator_pdf import generate_cost_pdf
 
 router = APIRouter(prefix="/cost-calculator", tags=["Cost Calculator"])
 
-_admin = require_roles("super_admin", "admin")
+_admin = require_permission("costing.use")
 
 
 # ── Live preview (no DB write) ──────────────────────────────

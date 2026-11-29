@@ -49,11 +49,13 @@ export function PaymentSummary({ order }: { order: Order }) {
 interface PaymentModalProps {
   order: Order | null;
   canDelete: boolean;
+  /** Whether the user may record payments, or only look at them. */
+  canRecord?: boolean;
   onClose: () => void;
   onChanged: (order: Order) => void;
 }
 
-export function RecordPaymentModal({ order, canDelete, onClose, onChanged }: PaymentModalProps) {
+export function RecordPaymentModal({ order, canDelete, canRecord = true, onClose, onChanged }: PaymentModalProps) {
   const [form] = Form.useForm();
   const [current, setCurrent] = useState<Order | null>(order);
 
@@ -153,6 +155,8 @@ export function RecordPaymentModal({ order, canDelete, onClose, onChanged }: Pay
           message="Payment complete"
           description={editable ? 'Close this window and use "Complete & Paid" to close the purchase order.' : undefined}
         />
+      ) : !canRecord ? (
+        <Alert type="info" showIcon message="You can view payments but not record them." />
       ) : !editable ? (
         <Alert type="info" showIcon message="Payments can be recorded once the purchase order is received." />
       ) : (

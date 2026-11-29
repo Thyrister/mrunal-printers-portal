@@ -27,7 +27,7 @@ class UserBase(BaseModel):
 class UserCreate(UserBase):
     role: AssignableRole = "operator"
     password: str = Field(..., min_length=8, max_length=128)
-    # Stages an operator works on; ignored for other roles.
+    # Stages a manager or operator works on; ignored for admins.
     production_stages: list[str] = Field(default_factory=list)
 
     _stages = field_validator("production_stages")(_check_stages)
@@ -49,6 +49,10 @@ class UserOut(UserBase):
 
     class Config:
         from_attributes = True
+
+
+class MeOut(UserOut):
+    permissions: list[str] = Field(default_factory=list)
 
 
 class Token(BaseModel):

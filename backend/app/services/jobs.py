@@ -179,7 +179,7 @@ def job_fields(order: Order) -> dict[str, Any]:
 def job_scope(user: User) -> ColumnElement[bool] | None:
     """SQL condition for the job cards the user may see; None means all of them.
     Mirrors permissions.can_view_job."""
-    if not permissions.is_operator(user):
+    if permissions.sees_all_jobs(user):
         return None
     return and_(
         Order.current_stage.in_(sorted(permissions.operator_stages(user))),
@@ -198,12 +198,13 @@ async def stage_summary(db: AsyncSession, user: User) -> dict[str, Any]:
     if scope is not None:
         stmt = stmt.where(scope)
     counts = dict((await db.execute(stmt)).all())
-    if permissions.is_operator(user):
+    restricted = not permissions.sees_all_jobs(user)
+    if restricted:
         stages = [s for s in PRODUCTION_SECTIONS if s in permissions.operator_stages(user)]
     else:
         stages = [*PRODUCTION_SECTIONS, DONE_STAGE]
     return {
-        "restricted": permissions.is_operator(user),
+        "restricted": restricted,
         "stages": [{"stage": s, "count": counts.get(s, 0)} for s in stages],
     }
 

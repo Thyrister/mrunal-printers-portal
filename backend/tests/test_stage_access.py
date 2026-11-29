@@ -116,8 +116,10 @@ async def test_admin_assigns_and_changes_stages(admin, manager):
     ok(await manager.put(f"/auth/users/{user['id']}", json={"production_stages": []}), 403)
 
     promoted = ok(await admin.put(f"/auth/users/{user['id']}", json={"role": "manager"}))
-    assert (promoted["role"], promoted["production_stages"]) == ("manager", [])
+    assert (promoted["role"], promoted["production_stages"]) == ("manager", ["packing"])
     ok(await admin.put(f"/auth/users/{user['id']}", json={"role": "super_admin"}), 422)
+    made_admin = ok(await admin.put(f"/auth/users/{user['id']}", json={"role": "admin"}))
+    assert (made_admin["role"], made_admin["production_stages"]) == ("admin", [])
 
     me = ok(await admin.get("/auth/me"))
     ok(await admin.put(f"/auth/users/{me['id']}", json={"role": "operator"}), 400)

@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.attachments import ALLOWED_MIME_TYPES, MAX_FILE_SIZE, _serialize
-from app.api.deps import require_roles
+from app.api.deps import require_permission
 from app.database import get_db
 from app.models.customer import Customer
 from app.models.order import Order
@@ -33,7 +33,6 @@ from app.services.google_forms import (
 router = APIRouter(prefix="/google-forms", tags=["Google Forms"])
 
 MAX_ARTWORK_FILES = 5
-ORDER_ROLES = ("super_admin", "admin", "manager")
 
 
 def _positive_int(value) -> int | None:
@@ -60,7 +59,7 @@ class ArtworkImport(BaseModel):
 async def lookup_order_form(
     phone: str = Query(..., min_length=10, max_length=30),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles(*ORDER_ROLES)),
+    user: User = Depends(require_permission("orders.manage")),
 ):
     digits = normalize_phone(phone)
     if len(digits) != 10:
@@ -100,7 +99,7 @@ async def import_artwork(
     data: ArtworkImport,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles(*ORDER_ROLES)),
+    user: User = Depends(require_permission("orders.manage")),
 ):
     """Copy artwork files from a Google Form submission onto an order as attachments.
 

@@ -6,12 +6,15 @@ from slowapi.util import get_remote_address
 from app.database import get_db
 from app.models.user import User
 from app.config import settings
-from app.schemas.user import LoginRequest, RefreshRequest, Token, UserCreate, UserOut, UserUpdate
+from app.schemas.user import LoginRequest, MeOut, RefreshRequest, Token, UserCreate, UserOut, UserUpdate
 from app.services.auth import verify_password, hash_password, create_access_token, create_refresh_token, decode_token
 from app.services.audit import log_audit
 from app.api.deps import get_current_user, require_roles
+from app.domain import permissions
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+# Roles that can be limited to production stages (admins always see everything).
+STAGE_ROLES = ("manager", "operator")
 limiter = Limiter(key_func=get_remote_address, storage_uri=settings.RATE_LIMIT_STORAGE_URI)
 
 
@@ -92,9 +95,10 @@ async def refresh_token(request: Request, data: RefreshRequest, db: AsyncSession
     )
 
 
-@router.get("/me", response_model=UserOut)
+@router.get("/me", response_model=MeOut)
 async def get_me(user: User = Depends(get_current_user)):
-    return user
+    """The signed-in user with what they may do, which the app uses to show or hide screens."""
+    return MeOut.model_validate({**UserOut.model_validate(user).model_dump(), "permissions": sorted(permissions.granted(user))})
 
 
 @router.post("/users", response_model=UserOut)
@@ -115,7 +119,7 @@ async def create_user(
         hashed_password=hash_password(data.password),
         full_name=data.full_name,
         role=data.role,
-        production_stages=data.production_stages if data.role == "operator" else [],
+        production_stages=data.production_stages if data.role in STAGE_ROLES else [],
     )
     db.add(user)
     await db.flush()
@@ -156,8 +160,8 @@ async def update_user(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_roles("super_admin", "admin")),
 ):
-    """Change a user's name, role or production stages. An operator sees and edits
-    only the job cards waiting on one of their stages."""
+    """Change a user's name, role or production stages. A user without the "see every
+    job card" permission sees only the job cards waiting on one of their stages."""
     target = await _managed_user(db, user_id, admin, action="edit")
     if target.id == admin.id and data.role is not None and data.role != target.role:
         raise HTTPException(status_code=400, detail="You cannot change your own role")
@@ -166,7 +170,7 @@ async def update_user(
         target.full_name = data.full_name
     if data.role is not None:
         target.role = data.role
-    if target.role != "operator":
+    if target.role not in STAGE_ROLES:
         target.production_stages = []
     elif data.production_stages is not None:
         target.production_stages = data.production_stages

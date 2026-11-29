@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { Spin } from 'antd';
 import { useAuth } from './context/AuthContext';
+import type { PermissionKey } from './types';
 import ErrorBoundary from './components/ErrorBoundary';
 import AppLayout from './components/Layout';
 import Login from './pages/Login';
@@ -37,9 +38,26 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-function RoleGuard({ children, allowed }: { children: React.ReactNode; allowed: string[] }) {
-  const { user } = useAuth();
-  if (!user || !allowed.includes(user.role)) return <Navigate to="/jobs" replace />;
+/** Where a user lands: the first screen their permissions allow. */
+const HOME_ROUTES: [PermissionKey, string][] = [
+  ['dashboard.view', '/'],
+  ['jobs.view_all', '/jobs'],
+  ['orders.view', '/orders?type=sale'],
+  ['customers.view', '/customers'],
+  ['inventory.view', '/inventory'],
+  ['suppliers.view', '/suppliers'],
+  ['billing.view', '/billing'],
+];
+
+function homeFor(can: (p: PermissionKey) => boolean): string {
+  return HOME_ROUTES.find(([permission]) => can(permission))?.[1] ?? '/jobs';
+}
+
+/** Show the page only to users holding every listed permission; others go to their home screen. */
+function PermissionGuard({ children, need }: { children: React.ReactNode; need: PermissionKey[] }) {
+  const { user, can } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  if (!need.every(can)) return <Navigate to={homeFor(can)} replace />;
   return <>{children}</>;
 }
 
@@ -57,27 +75,27 @@ export default function App() {
               </ProtectedRoute>
             }
           >
-            <Route path="/" element={<RoleGuard allowed={['super_admin','admin','manager']}><Dashboard /></RoleGuard>} />
-            <Route path="/customers" element={<RoleGuard allowed={['super_admin','admin','manager']}><CustomerList /></RoleGuard>} />
-            <Route path="/customers/new" element={<RoleGuard allowed={['super_admin','admin','manager']}><CustomerForm /></RoleGuard>} />
-            <Route path="/customers/:id/edit" element={<RoleGuard allowed={['super_admin','admin','manager']}><CustomerForm /></RoleGuard>} />
-            <Route path="/suppliers" element={<RoleGuard allowed={['super_admin','admin','manager']}><SupplierList /></RoleGuard>} />
-            <Route path="/suppliers/new" element={<RoleGuard allowed={['super_admin','admin','manager']}><SupplierForm /></RoleGuard>} />
-            <Route path="/suppliers/:id/edit" element={<RoleGuard allowed={['super_admin','admin','manager']}><SupplierForm /></RoleGuard>} />
-            <Route path="/orders" element={<RoleGuard allowed={['super_admin','admin','manager']}><OrderList /></RoleGuard>} />
-            <Route path="/orders/new" element={<RoleGuard allowed={['super_admin','admin','manager']}><OrderForm /></RoleGuard>} />
-            <Route path="/orders/:id/edit" element={<RoleGuard allowed={['super_admin','admin','manager']}><OrderForm /></RoleGuard>} />
+            <Route path="/" element={<PermissionGuard need={['dashboard.view']}><Dashboard /></PermissionGuard>} />
+            <Route path="/customers" element={<PermissionGuard need={['customers.view']}><CustomerList /></PermissionGuard>} />
+            <Route path="/customers/new" element={<PermissionGuard need={['customers.manage']}><CustomerForm /></PermissionGuard>} />
+            <Route path="/customers/:id/edit" element={<PermissionGuard need={['customers.manage']}><CustomerForm /></PermissionGuard>} />
+            <Route path="/suppliers" element={<PermissionGuard need={['suppliers.view']}><SupplierList /></PermissionGuard>} />
+            <Route path="/suppliers/new" element={<PermissionGuard need={['suppliers.manage']}><SupplierForm /></PermissionGuard>} />
+            <Route path="/suppliers/:id/edit" element={<PermissionGuard need={['suppliers.manage']}><SupplierForm /></PermissionGuard>} />
+            <Route path="/orders" element={<PermissionGuard need={['orders.view']}><OrderList /></PermissionGuard>} />
+            <Route path="/orders/new" element={<PermissionGuard need={['orders.manage']}><OrderForm /></PermissionGuard>} />
+            <Route path="/orders/:id/edit" element={<PermissionGuard need={['orders.view']}><OrderForm /></PermissionGuard>} />
         <Route path="/jobs" element={<JobList />} />
-        <Route path="/jobs/new" element={<RoleGuard allowed={['super_admin','admin','manager']}><JobForm /></RoleGuard>} />
+        <Route path="/jobs/new" element={<PermissionGuard need={['jobs.manage']}><JobForm /></PermissionGuard>} />
         <Route path="/jobs/:id/edit" element={<JobForm />} />
         <Route path="/jobs/:id/view" element={<JobForm />} />
-        <Route path="/inventory" element={<RoleGuard allowed={['super_admin','admin','manager']}><Inventory /></RoleGuard>} />
+        <Route path="/inventory" element={<PermissionGuard need={['inventory.view']}><Inventory /></PermissionGuard>} />
         <Route path="/materials" element={<Navigate to="/inventory" replace />} />
-        <Route path="/billing" element={<RoleGuard allowed={['super_admin','admin','manager']}><Billing /></RoleGuard>} />
-        <Route path="/billing/:id/edit" element={<RoleGuard allowed={['super_admin','admin','manager']}><InvoiceEdit /></RoleGuard>} />
+        <Route path="/billing" element={<PermissionGuard need={['billing.view']}><Billing /></PermissionGuard>} />
+        <Route path="/billing/:id/edit" element={<PermissionGuard need={['billing.view']}><InvoiceEdit /></PermissionGuard>} />
         <Route path="/settings" element={<Settings />} />
-        <Route path="/activity-logs" element={<RoleGuard allowed={['super_admin','admin']}><ActivityLogs /></RoleGuard>} />
-        <Route path="/cost-calculator" element={<RoleGuard allowed={['super_admin','admin']}><CostCalculator /></RoleGuard>} />
+        <Route path="/activity-logs" element={<PermissionGuard need={['logs.view']}><ActivityLogs /></PermissionGuard>} />
+        <Route path="/cost-calculator" element={<PermissionGuard need={['costing.use']}><CostCalculator /></PermissionGuard>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

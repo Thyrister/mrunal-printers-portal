@@ -12,8 +12,9 @@ export default function CustomerList() {
   const [search, setSearch] = useState('');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const isAdminOrSuper = user?.role === 'super_admin' || user?.role === 'admin';
+  const { can } = useAuth();
+  const canManage = can('customers.manage');
+  const canDelete = can('records.cancel');
 
   const { data, isLoading } = useQuery({
     queryKey: ['customers', page, search],
@@ -34,7 +35,7 @@ export default function CustomerList() {
     { title: 'City', dataIndex: 'city', key: 'city' },
     { title: 'Phone', dataIndex: 'phone', key: 'phone' },
     { title: 'Delivery Point', dataIndex: 'delivery_point', key: 'delivery_point', render: (v: string | null) => v || '—' },
-    {
+    ...(can('orders.view') ? [{
       title: 'Orders',
       key: 'orders',
       width: 90,
@@ -43,8 +44,8 @@ export default function CustomerList() {
           Orders
         </Button>
       ),
-    },
-    {
+    }] : []),
+    ...(can('billing.view') ? [{
       title: 'Invoices',
       key: 'invoices',
       width: 100,
@@ -53,15 +54,15 @@ export default function CustomerList() {
           Invoices
         </Button>
       ),
-    },
+    }] : []),
     {
       title: 'Actions',
       key: 'actions',
       width: 120,
       render: (_: unknown, record: Customer) => (
         <Space>
-          <Button type="text" icon={<EditOutlined />} onClick={() => navigate(`/customers/${record.id}/edit`)} />
-          {isAdminOrSuper && (
+          {canManage && <Button type="text" icon={<EditOutlined />} onClick={() => navigate(`/customers/${record.id}/edit`)} />}
+          {canDelete && (
             <Popconfirm title="Delete this customer?" onConfirm={() => deleteMut.mutate(record.id)}>
               <Button type="text" danger icon={<DeleteOutlined />} />
             </Popconfirm>
@@ -75,9 +76,11 @@ export default function CustomerList() {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <Typography.Title level={4} style={{ margin: 0 }}>Customers</Typography.Title>
+        {canManage && (
         <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/customers/new')}>
           Add Customer
         </Button>
+        )}
       </div>
       <Card bodyStyle={{ padding: 0 }}>
         <div style={{ padding: '16px 16px 0' }}>

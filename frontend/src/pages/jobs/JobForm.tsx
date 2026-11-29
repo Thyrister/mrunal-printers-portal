@@ -182,9 +182,10 @@ export default function JobForm() {
   const navigate = useNavigate();
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
-  const { user } = useAuth();
+  const { user, can } = useAuth();
 
-  const isOperator = user?.role === 'operator';
+  // Without "manage job cards" a user updates only their own stage's section.
+  const isOperator = !can('jobs.manage');
   // Operators work only on the production stage the job card is waiting on, and
   // only if it is one of their assigned stages. Information, Cutting and
   // Materials are office-managed, so they are read-only for operators.
@@ -193,7 +194,7 @@ export default function JobForm() {
   const canEditInformation = !isOperator;
   const canEditCutting = !isOperator;
   // Update Logs tab restricted to admin/super_admin per client request.
-  const isAdminOrSuper = user?.role === 'super_admin' || user?.role === 'admin';
+  const isAdminOrSuper = can('logs.view');
 
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.md;
@@ -214,6 +215,7 @@ export default function JobForm() {
   const { data: materials } = useQuery({
     queryKey: ['materials'],
     queryFn: inventoryApi.list,
+    enabled: can('inventory.view'),
   });
 
   // Only confirmed sales orders can be linked to a new job card.
@@ -221,6 +223,7 @@ export default function JobForm() {
     queryKey: ['orders-for-job'],
     queryFn: () =>
       ordersApi.list({ page: 1, page_size: 500, order_type: 'sale', status: 'confirmed' }),
+    enabled: can('orders.view'),
     // Always read the orders afresh: Order QTY and Sheet Quantity are copied from them.
     staleTime: 0,
     refetchOnMount: 'always',
@@ -295,6 +298,7 @@ export default function JobForm() {
   const { data: customersData } = useQuery({
     queryKey: ['customers-for-job'],
     queryFn: () => customersApi.list({ page: 1, page_size: 500 }),
+    enabled: can('customers.view'),
   });
 
   const { data: updateLogs, refetch: refetchLogs } = useQuery({
@@ -2046,7 +2050,7 @@ export default function JobForm() {
           </Typography.Title>
           {isViewOnly && <Tag color="blue">Read-only</Tag>}
         </Space>
-        {isEdit && job?.order_number && !isOperator && (
+        {isEdit && job?.order_number && can('orders.view') && (
           <Button icon={<FileTextOutlined />} onClick={() => navigate(`/orders/${job.id}/edit?type=sale`)}>
             Sales Order #{job.order_number}
           </Button>

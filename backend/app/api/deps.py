@@ -3,7 +3,9 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.database import get_db
+from app.domain import access as domain_access, permissions
 from app.models.user import User
+from app.services import access
 from app.services.auth import decode_token
 
 security = HTTPBearer()
@@ -23,7 +25,7 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
-    return user
+    return await access.attach(db, user)
 
 
 def require_roles(*roles: str):
@@ -34,10 +36,13 @@ def require_roles(*roles: str):
     return role_checker
 
 
-# Operators are restricted to the Print Jobs module only. Use this dep on any
-# router that should be hidden from the operator role (orders, customers,
-# suppliers, inventory, billing/invoices).
-async def forbid_operator(user: User = Depends(get_current_user)) -> User:
-    if user.role == "operator":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
-    return user
+def require_permission(*keys: str):
+    """Allow the request only for users holding every one of the permissions."""
+    unknown = set(keys) - domain_access.KEYS
+    assert not unknown, f"Unknown permission(s): {sorted(unknown)}"
+
+    async def checker(user: User = Depends(get_current_user)) -> User:
+        if not permissions.has_all(user, keys):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have permission to do this")
+        return user
+    return checker

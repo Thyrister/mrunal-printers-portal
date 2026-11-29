@@ -20,10 +20,11 @@ import dayjs from 'dayjs';
 const COLORS = ['#1677ff', '#52c41a', '#faad14', '#ff4d4f', '#722ed1', '#13c2c2'];
 
 export default function Dashboard() {
-  const { user } = useAuth();
-  const isAdminOrSuper = user?.role === 'super_admin' || user?.role === 'admin';
-  // Stock Value is admin-only, so the second row has 3 or 2 cards.
-  const secondRowSpan = isAdminOrSuper ? 8 : 12;
+  const { can } = useAuth();
+  // Money figures are only for people with the Financials permission.
+  const showMoney = can('financials.view');
+  // Stock Value is a money figure, so the second row has 3 or 2 cards.
+  const secondRowSpan = showMoney ? 8 : 12;
   const { data: summary, isLoading: summaryLoading, error: summaryError, refetch: refetchSummary } = useQuery({
     queryKey: ['dashboard-summary'],
     queryFn: dashboardApi.summary,
@@ -32,6 +33,7 @@ export default function Dashboard() {
   const { data: salesByMonth } = useQuery({
     queryKey: ['sales-by-month'],
     queryFn: () => dashboardApi.salesByMonth(),
+    enabled: showMoney,
   });
 
   const { data: jobsSummary } = useQuery({
@@ -88,6 +90,7 @@ export default function Dashboard() {
 
       {/* KPI Cards */}
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
+        {showMoney && (
         <Col xs={24} sm={12} lg={6}>
           <Card className="stat-card" hoverable>
             <Statistic
@@ -100,6 +103,8 @@ export default function Dashboard() {
             />
           </Card>
         </Col>
+        )}
+        {showMoney && (
         <Col xs={24} sm={12} lg={6}>
           <Card className="stat-card" hoverable>
             <Statistic
@@ -112,7 +117,8 @@ export default function Dashboard() {
             />
           </Card>
         </Col>
-        {isAdminOrSuper && (
+        )}
+        {showMoney && (
         <Col xs={24} sm={12} lg={6}>
           <Card className="stat-card" hoverable>
             <Statistic
@@ -147,7 +153,7 @@ export default function Dashboard() {
             <Statistic title="Total Customers" value={s.total_customers} prefix={<TeamOutlined style={{ color: '#52c41a' }} />} />
           </Card>
         </Col>
-        {isAdminOrSuper && (
+        {showMoney && (
         <Col xs={24} sm={secondRowSpan}>
           <Card className="stat-card" hoverable>
             <Statistic
@@ -173,6 +179,7 @@ export default function Dashboard() {
 
       {/* Charts */}
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
+        {showMoney && (
         <Col xs={24} lg={16}>
           <Card title="Sales vs Purchases (Monthly)" bodyStyle={{ padding: '12px 0' }}>
             {salesByMonth && salesByMonth.length > 0 ? (
@@ -192,7 +199,8 @@ export default function Dashboard() {
             )}
           </Card>
         </Col>
-        <Col xs={24} lg={8}>
+        )}
+        <Col xs={24} lg={showMoney ? 8 : 24}>
           <Card title="Job Cards by Status">
             {jobsPieData.length > 0 ? (
               <ResponsiveContainer width="100%" height={320}>
@@ -311,13 +319,13 @@ export default function Dashboard() {
                       return <Tag color={l.color}>{l.text}</Tag>;
                     },
                   },
-                  {
+                  ...(showMoney ? [{
                     title: 'Total',
                     dataIndex: 'total',
                     width: 100,
                     align: 'right' as const,
-                    render: (v: number) => `₹${v.toLocaleString('en-IN')}`,
-                  },
+                    render: (v: number | null) => (v == null ? '—' : `₹${v.toLocaleString('en-IN')}`),
+                  }] : []),
                 ]}
               />
             ) : (

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import DomainError, NotFound
-from app.domain import workflows
+from app.domain import permissions, workflows
 from app.domain.pricing import apply_purchase_totals, apply_sale_totals, coating_type_from_hsl, money, sheets_for
 from app.domain.production import recompute_production_chain
 from app.models.customer import Customer
@@ -117,9 +117,11 @@ async def build_order_items(db: AsyncSession, items_data: list, supplier_id: int
     return out
 
 
-def order_out(order: Order) -> dict[str, Any]:
+def order_out(order: Order, show_money: bool = True) -> dict[str, Any]:
+    """The order as the API shows it. Without ``show_money`` every price, value, tax and
+    payment is left out."""
     customer_name = order.customer.name if order.customer else order.party_name
-    return {
+    data = {
         "id": order.id,
         "order_number": order.order_number,
         "order_type": order.order_type,
@@ -191,6 +193,23 @@ def order_out(order: Order) -> dict[str, Any]:
         "print_job_status": order.job_status,
         "current_stage": order.current_stage,
     }
+    return data if show_money else _without_money(data)
+
+
+MONEY_FIELDS = ("rate", "subtotal", "tax_rate", "tax_amount", "total", "amount_paid", "balance_due")
+
+
+def _without_money(data: dict[str, Any]) -> dict[str, Any]:
+    out = {**data, **{name: None for name in MONEY_FIELDS}, "payments": []}
+    out["items"] = [{**i, "unit_price": None, "line_total": None} for i in data["items"]]
+    return out
+
+
+def _items_key_without_price(items: Any) -> Any:
+    return sorted(
+        (int(i.get("material_id") or 0), round(float(i.get("quantity") or 0), 6), (i.get("description") or "").strip())
+        for i in (items or [])
+    )
 
 
 def _items_key(items: Any) -> Any:
@@ -216,12 +235,23 @@ async def _notify_assignee(db: AsyncSession, order: Order, title: str, message: 
         await notify_user(db, order.assigned_to, title, message, type=type, link=link)
 
 
+def _can_price(actor: Actor) -> bool:
+    return permissions.has(actor.user, "financials.manage")
+
+
 async def create_order(db: AsyncSession, actor: Actor, data: OrderCreate) -> Order:
     is_purchase = data.order_type == OrderType.PURCHASE
+    can_price = _can_price(actor)
+    if not can_price:
+        # Pricing and billing are for people who may edit financials; an admin fills them in later.
+        data = data.model_copy(update={
+            "rate": None, "tax_rate": 0, "billing_options": [],
+            "items": [i.model_copy(update={"unit_price": 0}) for i in data.items],
+        })
     if not is_purchase:
         require_sale_choices(data.printing, data.surface_finishing, data.punching, data.pasting)
     await _require_party(db, data.order_type, data.customer_id, data.supplier_id)
-    tax_rate = require_billing(data.billing_options, data.tax_rate, purchase=is_purchase)
+    tax_rate = require_billing(data.billing_options, data.tax_rate, purchase=is_purchase) if can_price else 0.0
     items = await build_order_items(db, data.items, data.supplier_id if is_purchase else None)
 
     order = Order(
@@ -281,9 +311,20 @@ async def create_order(db: AsyncSession, actor: Actor, data: OrderCreate) -> Ord
     return order
 
 
-def _merge_update(order: Order, data: OrderUpdate) -> OrderUpdate:
+def _merge_update(order: Order, data: OrderUpdate, can_price: bool = True) -> OrderUpdate:
     incoming = data.model_dump(exclude_unset=True, exclude={"base"})
-    applied = three_way_merge(incoming, data.base, order_out(order), normalizers={"items": _items_key})
+    items_key = _items_key
+    if not can_price:
+        # Prices, tax and billing stay as they are. Edited lines keep their material's current price.
+        for name in ("rate", "tax_rate", "billing_options"):
+            incoming.pop(name, None)
+        if incoming.get("items") is not None:
+            prices: dict[Any, float] = {}
+            for existing in order.items:
+                prices.setdefault(existing.material_id, float(existing.unit_price))
+            incoming["items"] = [{**i, "unit_price": prices.get(i["material_id"], 0)} for i in incoming["items"]]
+        items_key = _items_key_without_price
+    applied = three_way_merge(incoming, data.base, order_out(order), normalizers={"items": items_key})
     return OrderUpdate.model_validate(applied)
 
 
@@ -295,7 +336,8 @@ async def update_order(db: AsyncSession, actor: Actor, order_id: int, data: Orde
     elif order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED) or order.job_status in (JobStatus.DELIVERED, JobStatus.CANCELLED):
         raise DomainError("Completed or cancelled orders cannot be edited")
 
-    data = _merge_update(order, data)
+    can_price = _can_price(actor)
+    data = _merge_update(order, data, can_price)
     fields = data.model_fields_set
     old_job_size = order.job_size
     if data.customer_id is not None or data.supplier_id is not None:
@@ -329,10 +371,11 @@ async def update_order(db: AsyncSession, actor: Actor, order_id: int, data: Orde
         order.customer_id = data.customer_id
         order.party_name = await _party_name(db, data.customer_id) or order.party_name
 
-    billing = data.billing_options if data.billing_options is not None else list(order.billing_options or [])
-    tax_rate = data.tax_rate if data.tax_rate is not None else float(order.tax_rate)
-    order.tax_rate = require_billing(billing, tax_rate, purchase=order.order_type == OrderType.PURCHASE)
-    order.billing_options = billing
+    if can_price:
+        billing = data.billing_options if data.billing_options is not None else list(order.billing_options or [])
+        tax_rate = data.tax_rate if data.tax_rate is not None else float(order.tax_rate)
+        order.tax_rate = require_billing(billing, tax_rate, purchase=order.order_type == OrderType.PURCHASE)
+        order.billing_options = billing
 
     if data.items is not None and order.status == OrderStatus.DRAFT:
         for item in list(order.items):

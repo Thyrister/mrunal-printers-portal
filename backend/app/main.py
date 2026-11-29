@@ -19,6 +19,7 @@ from app.core.logging import RequestContextMiddleware, setup_logging
 from app.database import async_session
 from app.services import startup
 
+from app.api.access import router as access_router
 from app.api.auth import router as auth_router, limiter as auth_limiter
 from app.api.customers import router as customers_router
 from app.api.suppliers import router as suppliers_router
@@ -137,7 +138,7 @@ app.add_middleware(
 app.add_middleware(RequestContextMiddleware)
 
 for router in (
-    auth_router, customers_router, suppliers_router, orders_router, jobs_router,
+    auth_router, access_router, customers_router, suppliers_router, orders_router, jobs_router,
     inventory_router, dashboard_router, settings_router, notifications_router,
     billing_router, attachments_router, activity_logs_router, cost_calculator_router,
     public_router, google_forms_router,

@@ -63,12 +63,14 @@ export default function JobList() {
   const queryClient = useQueryClient();
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.md;
-  const { user } = useAuth();
-  const isAdminOrSuper = user?.role === 'super_admin' || user?.role === 'admin';
-  // Operators work only on the job cards waiting at their production stages: they
-  // cannot create job cards or change a job card's overall status.
-  const isOperator = user?.role === 'operator';
-  const canCreateJob = !isOperator;
+  const { can } = useAuth();
+  // Without "see every job card" a user works only on the job cards waiting at their
+  // production stages. Creating job cards and changing a job card's overall status
+  // is a separate permission.
+  const isOperator = !can('jobs.view_all');
+  const canManageJobs = can('jobs.manage');
+  const canCancelJobs = can('records.cancel');
+  const canCreateJob = canManageJobs;
 
   const { data: stageSummary } = useQuery({
     queryKey: ['job-stages'],
@@ -203,7 +205,7 @@ export default function JobList() {
           <Tooltip title="Download PDF">
             <Button size="small" type="text" icon={<FilePdfOutlined />} onClick={() => downloadPdf(r.id, r.job_number)} />
           </Tooltip>
-          {(isOperator ? [] : nextStatus[r.status] || []).filter((ns) => ns.status !== 'cancelled' || isAdminOrSuper).map((ns) => (
+          {(!canManageJobs ? [] : nextStatus[r.status] || []).filter((ns) => ns.status !== 'cancelled' || canCancelJobs).map((ns) => (
             <Button
               key={ns.status}
               size="small"
@@ -358,7 +360,7 @@ export default function JobList() {
                       <Button size="small" icon={<FilePdfOutlined />} onClick={() => downloadPdf(r.id, r.job_number)}>
                         PDF
                       </Button>
-                      {(isOperator ? [] : nextStatus[r.status] || []).filter((ns) => ns.status !== 'cancelled' || isAdminOrSuper).map((ns) => (
+                      {(!canManageJobs ? [] : nextStatus[r.status] || []).filter((ns) => ns.status !== 'cancelled' || canCancelJobs).map((ns) => (
                         <Button
                           key={ns.status}
                           size="small"

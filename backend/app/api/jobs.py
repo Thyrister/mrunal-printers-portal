@@ -5,7 +5,7 @@ from fastapi.responses import Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import get_current_user, require_permission
 from app.core.errors import NotFound
 from app.domain import permissions
 from app.database import get_db
@@ -137,7 +137,7 @@ async def create_job(
     data: PrintJobCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("super_admin", "admin", "manager")),
+    user: User = Depends(require_permission("jobs.manage")),
 ):
     order = await job_service.create_job(db, Actor.from_request(user, request), data)
     return await _committed(db, order)
@@ -181,7 +181,7 @@ async def download_job_card_pdf(job_id: int, db: AsyncSession = Depends(get_db),
 async def calc_materials(
     data: MaterialCalcRequest,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("jobs.manage")),
 ):
     ratios = await _load_ratios(db)
     cps = max(1, int(data.cards_per_sheet or ratios.get("cards_per_sheet", 2)))
@@ -228,7 +228,7 @@ async def list_update_logs(
     section: str | None = Query(None, description="Filter by section name"),
     limit: int = Query(200, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("super_admin", "admin")),
+    user: User = Depends(require_permission("logs.view")),
 ):
     await _get_job(db, job_id)
     q = select(PrintJobUpdateLog).where(PrintJobUpdateLog.order_id == job_id)

@@ -4,7 +4,7 @@ from sqlalchemy import select, func, or_
 from app.database import get_db
 from app.models.customer import Customer
 from app.schemas.contacts import CustomerCreate, CustomerUpdate, CustomerOut
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import require_permission
 from app.services.audit import log_audit
 from app.models.user import User
 import math
@@ -18,7 +18,7 @@ async def list_customers(
     page_size: int = Query(20, ge=1, le=1000),
     search: str = Query("", max_length=100),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("customers.view")),
 ):
     query = select(Customer).where(Customer.is_active == True)
     count_query = select(func.count(Customer.id)).where(Customer.is_active == True)
@@ -50,7 +50,7 @@ async def list_customers(
 
 
 @router.get("/{customer_id}", response_model=CustomerOut)
-async def get_customer(customer_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def get_customer(customer_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("customers.view"))):
     result = await db.execute(select(Customer).where(Customer.id == customer_id, Customer.is_active == True))
     customer = result.scalar_one_or_none()
     if not customer:
@@ -59,7 +59,7 @@ async def get_customer(customer_id: int, db: AsyncSession = Depends(get_db), use
 
 
 @router.post("", response_model=CustomerOut, status_code=201)
-async def create_customer(data: CustomerCreate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def create_customer(data: CustomerCreate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("customers.manage"))):
     customer = Customer(**data.model_dump())
     db.add(customer)
     await db.flush()
@@ -76,7 +76,7 @@ async def create_customer(data: CustomerCreate, request: Request, db: AsyncSessi
 
 
 @router.put("/{customer_id}", response_model=CustomerOut)
-async def update_customer(customer_id: int, data: CustomerUpdate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def update_customer(customer_id: int, data: CustomerUpdate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("customers.manage"))):
     result = await db.execute(select(Customer).where(Customer.id == customer_id, Customer.is_active == True))
     customer = result.scalar_one_or_none()
     if not customer:
@@ -100,7 +100,7 @@ async def update_customer(customer_id: int, data: CustomerUpdate, request: Reque
 
 
 @router.delete("/{customer_id}", status_code=204)
-async def delete_customer(customer_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_roles("super_admin", "admin"))):
+async def delete_customer(customer_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("records.cancel"))):
     """Soft delete: the customer disappears from lists, its orders keep pointing at it."""
     customer = (await db.execute(select(Customer).where(Customer.id == customer_id, Customer.is_active == True))).scalar_one_or_none()  # noqa: E712
     if not customer:

@@ -103,6 +103,9 @@ async def test_issue_rules_and_permissions(admin, manager, operator):
 
     order = await confirmed_sale(admin)
     ok(await operator.post(f"/billing/invoices/{order['id']}/issue", json={}), 403)
+    ok(await manager.post(f"/billing/invoices/{order['id']}/issue", json={}), 403)
+    ok(await admin.put("/access/manager", json={"permissions": [
+        "orders.manage", "customers.view", "billing.manage"]}))
     inv = await _issue(manager, order["id"])
     ok(await manager.post(f"/billing/issued/{inv['id']}/cancel", json={"reason": "Mistake"}), 403)
     ok(await admin.post(f"/orders/{order['id']}/cancel"), 400)

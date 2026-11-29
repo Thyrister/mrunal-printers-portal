@@ -3,6 +3,7 @@ import { Card, Table, Button, Typography, Row, Col, Tag, Modal, Form, InputNumbe
 import { PlusOutlined, ExperimentOutlined, WarningOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { inventoryApi } from '../../api/inventory';
+import { useAuth } from '../../context/AuthContext';
 import type { Material, MaterialPurchase, MaterialDistribution, StockMovementKind } from '../../types';
 import dayjs from 'dayjs';
 
@@ -20,6 +21,10 @@ const MOVEMENT_LABELS: Record<StockMovementKind, string> = {
 
 export default function Inventory() {
   const queryClient = useQueryClient();
+  const { can } = useAuth();
+  const canManage = can('inventory.manage');
+  const showMoney = can('financials.view');
+  const canCost = can('financials.manage');
   const [purchaseModal, setPurchaseModal] = useState<Material | null>(null);
   const [adjustModal, setAdjustModal] = useState<Material | null>(null);
   const [detailModal, setDetailModal] = useState<number | null>(null);
@@ -155,7 +160,7 @@ export default function Inventory() {
       title: 'Actions',
       key: 'actions',
       width: 200,
-      render: (_: unknown, r: Material) => (
+      render: (_: unknown, r: Material) => canManage && (
         <span style={{ display: 'flex', gap: 4 }}>
           <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => { setPurchaseModal(r); purchaseForm.resetFields(); }}>
             Purchase
@@ -172,9 +177,11 @@ export default function Inventory() {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <Typography.Title level={4} style={{ margin: 0 }}>Inventory</Typography.Title>
+        {canManage && (
         <Button type="primary" icon={<PlusOutlined />} onClick={() => { setAddModal(true); addForm.resetFields(); }}>
           Add Material
         </Button>
+        )}
       </div>
 
       {/* Distribution Summary */}
@@ -327,6 +334,7 @@ export default function Inventory() {
           <Form.Item name="quantity" label={`Quantity (${purchaseModal?.unit})`} rules={[{ required: true }]}>
             <InputNumber min={0.01} precision={2} style={{ width: '100%' }} />
           </Form.Item>
+          {canCost && (
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item name="unit_cost" label="Unit Cost">
@@ -339,6 +347,7 @@ export default function Inventory() {
               </Form.Item>
             </Col>
           </Row>
+          )}
           <Form.Item name="supplier_name" label="Supplier">
             <Input placeholder="Supplier name" />
           </Form.Item>
@@ -397,8 +406,10 @@ export default function Inventory() {
               columns={[
                 { title: 'Date', dataIndex: 'purchase_date', render: (d: string) => dayjs(d).format('DD MMM YYYY') },
                 { title: 'Qty', dataIndex: 'quantity', render: (v: number) => v.toFixed(2) },
-                { title: 'Unit Cost', dataIndex: 'unit_cost', render: (v: number | null) => v ? `₹${v}` : '—' },
-                { title: 'Total', dataIndex: 'total_cost', render: (v: number | null) => v ? `₹${v}` : '—' },
+                ...(showMoney ? [
+                  { title: 'Unit Cost', dataIndex: 'unit_cost', render: (v: number | null) => v ? `₹${v}` : '—' },
+                  { title: 'Total', dataIndex: 'total_cost', render: (v: number | null) => v ? `₹${v}` : '—' },
+                ] : []),
                 { title: 'Supplier', dataIndex: 'supplier_name', render: (v: string | null) => v || '—' },
               ]}
             />

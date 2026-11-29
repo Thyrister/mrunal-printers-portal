@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.user import User
 from app.models.settings import AuditLog
-from app.api.deps import require_roles
+from app.api.deps import require_permission
 
 router = APIRouter(prefix="/activity-logs", tags=["Activity Logs"])
 
@@ -63,7 +63,7 @@ async def list_activity_logs(
     date_from: datetime | None = Query(None),
     date_to: datetime | None = Query(None),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_roles("super_admin", "admin")),
+    _: User = Depends(require_permission("logs.view")),
 ):
     query = select(AuditLog)
     count_query = select(func.count(AuditLog.id))
@@ -116,7 +116,7 @@ async def list_activity_logs(
 @router.get("/stats")
 async def activity_stats(
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_roles("super_admin", "admin")),
+    _: User = Depends(require_permission("logs.view")),
 ):
     """Aggregated activity counts grouped by action and entity type."""
     by_action_q = await db.execute(
@@ -143,5 +143,5 @@ async def activity_stats(
 
 
 @router.get("/entity-types")
-async def entity_types(_: User = Depends(require_roles("super_admin", "admin"))):
+async def entity_types(_: User = Depends(require_permission("logs.view"))):
     return [{"value": k, "label": v} for k, v in ENTITY_LABELS.items()]

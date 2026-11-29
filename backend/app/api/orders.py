@@ -5,8 +5,9 @@ from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_roles
-from app.core.errors import DomainError, NotFound
+from app.api.deps import get_current_user, require_permission
+from app.core.errors import DomainError, NotFound, PermissionDenied
+from app.domain import permissions
 from app.database import get_db
 from app.models.order import Order, OrderType
 from app.models.user import User
@@ -19,7 +20,9 @@ from app.services.purchase_order_pdf import generate_purchase_order_pdf, purchas
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
-OFFICE_ROLES = ("super_admin", "admin", "manager")
+def _money(user: User) -> bool:
+    """Whether the user may see order values, prices and payments."""
+    return permissions.has(user, "financials.view")
 
 
 async def _get_order(db: AsyncSession, order_id: int) -> Order:
@@ -29,10 +32,10 @@ async def _get_order(db: AsyncSession, order_id: int) -> Order:
     return order
 
 
-async def _committed(db: AsyncSession, order: Order) -> dict:
+async def _committed(db: AsyncSession, order: Order, user: User) -> dict:
     await db.commit()
     await db.refresh(order)
-    return order_out(order)
+    return order_out(order, show_money=_money(user))
 
 
 @router.get("", response_model=dict)
@@ -44,7 +47,7 @@ async def list_orders(
     customer_id: int | None = Query(None),
     search: str = Query("", max_length=100),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("orders.view")),
 ):
     query = select(Order)
     count_query = select(func.count(Order.id))
@@ -58,7 +61,7 @@ async def list_orders(
         query.order_by(Order.order_date.desc(), Order.id.desc()).offset((page - 1) * page_size).limit(page_size)
     )
     return {
-        "items": [order_out(o) for o in results.scalars().unique().all()],
+        "items": [order_out(o, show_money=_money(user)) for o in results.scalars().unique().all()],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -68,7 +71,13 @@ async def list_orders(
 
 @router.get("/{order_id}")
 async def get_order(order_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    return order_out(await _get_order(db, order_id))
+    order = await _get_order(db, order_id)
+    # Someone without order access may still open the order behind a job card they can work on.
+    if not permissions.has(user, "orders.view") and not (
+        order.job_number is not None and permissions.can_view_job(user, order)
+    ):
+        raise PermissionDenied("You do not have permission to view this order")
+    return order_out(order, show_money=_money(user))
 
 
 @router.post("", status_code=201)
@@ -76,10 +85,10 @@ async def create_order(
     data: OrderCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles(*OFFICE_ROLES)),
+    user: User = Depends(require_permission("orders.manage")),
 ):
     order = await order_service.create_order(db, Actor.from_request(user, request), data)
-    return await _committed(db, order)
+    return await _committed(db, order, user)
 
 
 @router.put("/{order_id}")
@@ -88,28 +97,28 @@ async def update_order(
     data: OrderUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles(*OFFICE_ROLES)),
+    user: User = Depends(require_permission("orders.manage")),
 ):
     order = await order_service.update_order(db, Actor.from_request(user, request), order_id, data)
-    return await _committed(db, order)
+    return await _committed(db, order, user)
 
 
 @router.post("/{order_id}/confirm")
-async def confirm_order(order_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def confirm_order(order_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("orders.manage"))):
     order = await order_service.confirm_order(db, Actor.from_request(user, request), order_id)
-    return await _committed(db, order)
+    return await _committed(db, order, user)
 
 
 @router.post("/{order_id}/receive")
-async def receive_purchase_order(order_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def receive_purchase_order(order_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("orders.manage"))):
     order = await order_service.receive_purchase_order(db, Actor.from_request(user, request), order_id)
-    return await _committed(db, order)
+    return await _committed(db, order, user)
 
 
 @router.post("/{order_id}/complete")
-async def complete_order(order_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def complete_order(order_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("orders.manage"))):
     order = await order_service.complete_order(db, Actor.from_request(user, request), order_id)
-    return await _committed(db, order)
+    return await _committed(db, order, user)
 
 
 @router.post("/{order_id}/cancel")
@@ -117,17 +126,17 @@ async def cancel_order(
     order_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("super_admin", "admin")),
+    user: User = Depends(require_permission("records.cancel")),
 ):
     order = await order_service.cancel_order(db, Actor.from_request(user, request), order_id)
-    return await _committed(db, order)
+    return await _committed(db, order, user)
 
 
 @router.post("/{order_id}/share")
 async def get_or_mint_share_token(
     order_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles(*OFFICE_ROLES)),
+    user: User = Depends(require_permission("orders.manage")),
 ):
     order = await order_service.mint_share_token(db, order_id)
     await db.commit()
@@ -139,7 +148,7 @@ async def download_invoice(
     order_id: int,
     with_gst: bool | None = Query(None, description="Force the With GST / Without GST version of the bill"),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("billing.view")),
 ):
     order = await _get_order(db, order_id)
     if order.order_type != OrderType.SALE:
@@ -158,10 +167,10 @@ async def record_payment(
     data: PurchasePaymentCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles(*OFFICE_ROLES)),
+    user: User = Depends(require_permission("financials.manage")),
 ):
     order = await order_service.record_payment(db, Actor.from_request(user, request), order_id, data)
-    return await _committed(db, order)
+    return await _committed(db, order, user)
 
 
 @router.delete("/{order_id}/payments/{payment_id}")
@@ -170,10 +179,10 @@ async def delete_payment(
     payment_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("super_admin", "admin")),
+    user: User = Depends(require_permission("records.cancel", "financials.manage")),
 ):
     order = await order_service.delete_payment(db, Actor.from_request(user, request), order_id, payment_id)
-    return await _committed(db, order)
+    return await _committed(db, order, user)
 
 
 async def _get_purchase_order(db: AsyncSession, order_id: int) -> Order:
@@ -184,7 +193,7 @@ async def _get_purchase_order(db: AsyncSession, order_id: int) -> Order:
 
 
 @router.get("/{order_id}/purchase-order-pdf")
-async def purchase_order_pdf(order_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def purchase_order_pdf(order_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("orders.view"))):
     """Purchase order PDF for the supplier, built from the order as it is now
     (no rates or totals)."""
     order = await _get_purchase_order(db, order_id)
@@ -197,7 +206,7 @@ async def purchase_order_pdf(order_id: int, db: AsyncSession = Depends(get_db), 
 
 
 @router.get("/{order_id}/purchase-order-email")
-async def purchase_order_email_draft(order_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def purchase_order_email_draft(order_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("orders.view"))):
     """Draft email to the supplier with the purchase order details."""
     order = await _get_purchase_order(db, order_id)
     return purchase_order_email(order, order.supplier)

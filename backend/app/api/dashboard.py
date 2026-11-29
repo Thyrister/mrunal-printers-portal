@@ -8,14 +8,15 @@ from app.models.order import Order, OrderType, OrderStatus, JobStatus
 from app.models.customer import Customer
 from app.models.inventory import InventoryItem, MaterialPurchase
 from app.services.jobs import job_fields, job_scope
-from app.api.deps import forbid_operator, get_current_user
+from app.api.deps import get_current_user, require_permission
+from app.domain import permissions
 from app.models.user import User
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
 
 @router.get("/summary")
-async def dashboard_summary(db: AsyncSession = Depends(get_db), user: User = Depends(forbid_operator)):
+async def dashboard_summary(db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("dashboard.view"))):
     now = datetime.now(timezone.utc)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     year_start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -107,7 +108,7 @@ async def dashboard_summary(db: AsyncSession = Depends(get_db), user: User = Dep
     month_profit = month_sales - month_purchases
     year_profit = year_sales - year_purchases
 
-    return {
+    figures = {
         "month_sales": round(month_sales, 2),
         "month_purchases": round(month_purchases, 2),
         "month_profit": round(month_profit, 2),
@@ -116,8 +117,13 @@ async def dashboard_summary(db: AsyncSession = Depends(get_db), user: User = Dep
         "year_purchases": round(year_purchases, 2),
         "year_profit": round(year_profit, 2),
         "year_profit_pct": round((year_profit / year_sales * 100) if year_sales else 0, 1),
-        "total_customers": total_customers,
         "total_stock_value": round(total_stock_value, 2),
+    }
+    if not permissions.has(user, "financials.view"):
+        figures = {name: None for name in figures}
+    return {
+        **figures,
+        "total_customers": total_customers,
         "active_jobs": active_jobs,
         "overdue_jobs": overdue_jobs,
         "overdue_orders": overdue_orders,
@@ -125,7 +131,7 @@ async def dashboard_summary(db: AsyncSession = Depends(get_db), user: User = Dep
 
 
 @router.get("/sales-by-month")
-async def sales_by_month(year: int = Query(None), db: AsyncSession = Depends(get_db), user: User = Depends(forbid_operator)):
+async def sales_by_month(year: int = Query(None), db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("dashboard.view", "financials.view"))):
     target_year = year or datetime.now(timezone.utc).year
     months = []
     for m in range(1, 13):
@@ -178,7 +184,7 @@ async def overdue_jobs(db: AsyncSession = Depends(get_db), user: User = Depends(
 
 
 @router.get("/material-status")
-async def material_status(db: AsyncSession = Depends(get_db), user: User = Depends(forbid_operator)):
+async def material_status(db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("dashboard.view"))):
     result = await db.execute(select(InventoryItem).order_by(InventoryItem.name))
     materials = result.scalars().all()
     return [{
@@ -196,7 +202,7 @@ async def material_status(db: AsyncSession = Depends(get_db), user: User = Depen
 async def orders_heatmap(
     days: int = Query(90, ge=7, le=365),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(forbid_operator),
+    user: User = Depends(require_permission("dashboard.view")),
 ):
     """Return order counts grouped by date and status for heatmap visualization."""
     now = datetime.now(timezone.utc)
@@ -225,7 +231,7 @@ async def orders_heatmap(
 
 
 @router.get("/delivery-tracker")
-async def delivery_tracker(db: AsyncSession = Depends(get_db), user: User = Depends(forbid_operator)):
+async def delivery_tracker(db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("dashboard.view"))):
     """Return active orders grouped by delivery status: overdue, due_today, due_this_week, upcoming."""
     now = datetime.now(timezone.utc)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -274,7 +280,7 @@ async def delivery_tracker(db: AsyncSession = Depends(get_db), user: User = Depe
             "po_number": o.po_number,
             "deliver_by_date": o.deliver_by_date.isoformat() if o.deliver_by_date else None,
             "status": o.status,
-            "total": float(o.total),
+            "total": float(o.total) if permissions.has(user, "financials.view") else None,
             "days_remaining": (dbd - now_naive).days,
         }
 

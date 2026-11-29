@@ -5,6 +5,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ordersApi, type OrderCreatePayload } from '../../api/orders';
 import { handleEditConflict, pickBase } from '../../api/editConflict';
+import { useAuth } from '../../context/AuthContext';
 import type { BillingOption, Customer, Order } from '../../types';
 import { customersApi } from '../../api/customers';
 import { suppliersApi } from '../../api/suppliers';
@@ -95,6 +96,12 @@ export default function OrderForm() {
   const typeParam = searchParams.get('type');
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
+  const { can } = useAuth();
+  // Anyone with Orders: view can open an order; changing it needs Orders: manage.
+  const canManage = can('orders.manage');
+  const showMoney = can('financials.view');
+  // Prices, tax and billing are set by people who may edit financials; others leave them untouched.
+  const canPrice = can('financials.manage');
   const [pipelineOpen, setPipelineOpen] = useState(false);
   // What a save would have sent right after the order loaded.
   const loadedPayload = useRef<Record<string, unknown> | null>(null);
@@ -117,7 +124,7 @@ export default function OrderForm() {
     enabled: isEdit,
   });
 
-  const { data: customers } = useQuery({ queryKey: ['customers-all'], queryFn: () => customersApi.list({ page_size: 1000 }) });
+  const { data: customers } = useQuery({ queryKey: ['customers-all'], queryFn: () => customersApi.list({ page_size: 1000 }), enabled: can('customers.view') });
 
   // One picker entry per customer: label = "Customer name / Company name",
   // value = customer id. Because the value is the id, two customers (or two
@@ -137,10 +144,11 @@ export default function OrderForm() {
       return { label: dup ? `${label} (${extra || `#${c.id}`})` : label, value: c.id };
     });
   }, [customers]);
-  const { data: suppliers } = useQuery({ queryKey: ['suppliers-all'], queryFn: () => suppliersApi.list({ page_size: 100 }) });
+  const { data: suppliers } = useQuery({ queryKey: ['suppliers-all'], queryFn: () => suppliersApi.list({ page_size: 100 }), enabled: can('suppliers.view') });
   const { data: materialsData } = useQuery({
     queryKey: ['materials-all-for-orders'],
     queryFn: () => inventoryApi.list(),
+    enabled: can('inventory.view'),
   });
   const materials = materialsData || [];
   const watchedSupplierId: number | undefined = Form.useWatch('supplier_id', form);
@@ -158,7 +166,7 @@ export default function OrderForm() {
   const { data: linkedJob } = useQuery({
     queryKey: ['order-linked-job', id, order?.print_job_id],
     queryFn: () => jobsApi.get(Number(id)),
-    enabled: isEdit && !!id && !!order?.print_job_id,
+    enabled: isEdit && !!id && !!order?.print_job_id && can('jobs.view_all'),
     refetchOnWindowFocus: true,
     refetchInterval: 15000,
     staleTime: 0,
@@ -393,11 +401,11 @@ export default function OrderForm() {
       }
     }
 
-    if (!(values.billing_options || []).length) {
+    if (canPrice && !(values.billing_options || []).length) {
       message.error('Select a Billing option: With GST or Without GST');
       return;
     }
-    if ((values.billing_options || []).includes('with_gst') && !(Number(values.gst_rate) > 0)) {
+    if (canPrice && (values.billing_options || []).includes('with_gst') && !(Number(values.gst_rate) > 0)) {
       message.error('Enter the GST percentage for With GST billing');
       return;
     }
@@ -416,7 +424,7 @@ export default function OrderForm() {
           message.error('Enter quantity > 0 for each line');
           return;
         }
-        if (l.unit_price == null || l.unit_price < 0) {
+        if (canPrice && (l.unit_price == null || l.unit_price < 0)) {
           message.error('Enter rate for each line');
           return;
         }
@@ -437,12 +445,12 @@ export default function OrderForm() {
         <Typography.Title level={4} style={{ margin: 0 }}>{isEdit ? 'Order/Enquiry Details' : 'New Order/Enquiry'}</Typography.Title>
         {isEdit && order && (
           <Space wrap>
-            {order.print_job_id && (
+            {order.print_job_id && can('jobs.view_all') && (
               <Button icon={<FileTextOutlined />} onClick={() => navigate(`/jobs/${order.id}/edit`)}>
                 Job Card #{order.print_job_number}
               </Button>
             )}
-            {order.order_type === 'sale' && order.status === 'confirmed' && !order.print_job_id && (
+            {order.order_type === 'sale' && order.status === 'confirmed' && !order.print_job_id && can('jobs.manage') && (
               <Button type="primary" ghost icon={<PlusOutlined />} onClick={() => navigate(`/jobs/new?order_id=${order.id}`)}>
                 Create Job Card
               </Button>
@@ -510,7 +518,7 @@ export default function OrderForm() {
       )}
 
       <Card>
-        <Form form={form} layout="vertical" initialValues={{ order_type: typeParam === 'purchase' ? 'purchase' : 'sale', order_date: dayjs(), surface_finishing: [], punching: [], pasting: [], hsl_coating: [], billing_options: [], gst_rate: DEFAULT_GST_RATE }} onFinish={onFinish}>
+        <Form form={form} layout="vertical" initialValues={{ order_type: typeParam === 'purchase' ? 'purchase' : 'sale', order_date: dayjs(), surface_finishing: [], punching: [], pasting: [], hsl_coating: [], billing_options: [], gst_rate: DEFAULT_GST_RATE }} onFinish={onFinish} disabled={!canManage}>
           <Form.Item name="order_type" hidden>
             <Input />
           </Form.Item>
@@ -600,11 +608,14 @@ export default function OrderForm() {
                     <InputNumber min={0} readOnly placeholder="Order QTY ÷ UPS" style={{ width: '100%' }} />
                   </Form.Item>
                 </Col>
+                {showMoney && (
                 <Col xs={24} sm={3}>
                   <Form.Item name="rate" label="Rate">
-                    <InputNumber min={0} precision={2} placeholder="Rate" style={{ width: '100%' }} prefix="₹" />
+                    <InputNumber min={0} precision={2} placeholder="Rate" style={{ width: '100%' }} prefix="₹" disabled={!canPrice || !canManage} />
                   </Form.Item>
                 </Col>
+                )}
+                {showMoney && (
                 <Col xs={24} sm={3}>
                   <Form.Item label="Total">
                     <InputNumber
@@ -616,6 +627,7 @@ export default function OrderForm() {
                     />
                   </Form.Item>
                 </Col>
+                )}
               </Row>
 
               <Row gutter={16}>
@@ -762,7 +774,7 @@ export default function OrderForm() {
                       />
                     ),
                   },
-                  {
+                  ...(showMoney ? [{
                     title: 'Rate (₹)',
                     dataIndex: 'unit_price',
                     width: 130,
@@ -773,6 +785,7 @@ export default function OrderForm() {
                         precision={2}
                         value={row.unit_price}
                         style={{ width: '100%' }}
+                        disabled={!canPrice || !canManage}
                         onChange={(v) => updatePurchaseLine(row.key, { unit_price: v == null ? undefined : Number(v) })}
                       />
                     ),
@@ -783,7 +796,7 @@ export default function OrderForm() {
                     align: 'right' as const,
                     render: (_: any, row: PurchaseLine) =>
                       `₹${(Number(row.quantity || 0) * Number(row.unit_price || 0)).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
-                  },
+                  }] : []),
                   {
                     title: '',
                     width: 50,
@@ -795,6 +808,7 @@ export default function OrderForm() {
               />
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 8 }}>
                 <Button icon={<PlusOutlined />} onClick={addPurchaseLine} disabled={!watchedSupplierId}>Add Item</Button>
+                {showMoney && (
                 <div style={{ textAlign: 'right' }}>
                   <Typography.Text strong>
                     Subtotal: ₹{purchaseSubtotal.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
@@ -812,17 +826,19 @@ export default function OrderForm() {
                     </>
                   )}
                 </div>
+                )}
               </div>
+              {showMoney && (
               <Row gutter={16} align="top">
                 <Col xs={24} sm={12}>
                   <Form.Item
                     name="billing_options"
                     label={<span style={{ fontWeight: 700, fontSize: 16 }}>Billing</span>}
-                    rules={[{ required: true, type: 'array', min: 1, message: 'Select With GST or Without GST' }]}
+                    rules={canPrice ? [{ required: true, type: 'array', min: 1, message: 'Select With GST or Without GST' }] : []}
                     getValueProps={(v: BillingOption[] | undefined) => ({ value: v?.[0] })}
                     normalize={(v: BillingOption) => (v ? [v] : [])}
                   >
-                    <Radio.Group options={BILLING_CHOICES} />
+                    <Radio.Group options={BILLING_CHOICES} disabled={!canPrice || !canManage} />
                   </Form.Item>
                 </Col>
                 {billingOptions.includes('with_gst') && (
@@ -835,24 +851,26 @@ export default function OrderForm() {
                         { type: 'number', min: 0.01, max: 100, message: 'GST % must be between 0 and 100' },
                       ]}
                     >
-                      <InputNumber min={0} max={100} step={0.5} addonAfter="%" style={{ width: '100%' }} />
+                      <InputNumber min={0} max={100} step={0.5} addonAfter="%" style={{ width: '100%' }} disabled={!canPrice || !canManage} />
                     </Form.Item>
                   </Col>
                 )}
               </Row>
+              )}
             </>
           )}
 
           {orderType === 'sale' && (
             <>
+              {showMoney && (
               <Row gutter={16} align="top">
                 <Col xs={24} sm={12}>
                   <Form.Item
                     name="billing_options"
                     label={<span style={{ fontWeight: 700, fontSize: 16 }}>Billing</span>}
-                    rules={[{ required: true, type: 'array', min: 1, message: 'Select at least one: With GST or Without GST' }]}
+                    rules={canPrice ? [{ required: true, type: 'array', min: 1, message: 'Select at least one: With GST or Without GST' }] : []}
                   >
-                    <Checkbox.Group options={BILLING_CHOICES} style={{ fontSize: 15 }} />
+                    <Checkbox.Group options={BILLING_CHOICES} style={{ fontSize: 15 }} disabled={!canPrice || !canManage} />
                   </Form.Item>
                 </Col>
                 {billingOptions.includes('with_gst') && (
@@ -865,11 +883,12 @@ export default function OrderForm() {
                         { type: 'number', min: 0.01, max: 100, message: 'GST % must be between 0 and 100' },
                       ]}
                     >
-                      <InputNumber min={0} max={100} step={0.5} addonAfter="%" style={{ width: '100%' }} />
+                      <InputNumber min={0} max={100} step={0.5} addonAfter="%" style={{ width: '100%' }} disabled={!canPrice || !canManage} />
                     </Form.Item>
                   </Col>
                 )}
               </Row>
+              )}
               <Typography.Text strong style={{ display: 'block', marginBottom: 8, marginTop: 8 }}>Delivery Schedule</Typography.Text>
               <Row gutter={16}>
                 <Col xs={24} sm={6}>
@@ -895,10 +914,12 @@ export default function OrderForm() {
           </Row>
 
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <Button onClick={() => navigate(`/orders?type=${orderType}`)}>Cancel</Button>
+            <Button disabled={false} onClick={() => navigate(`/orders?type=${orderType}`)}>{canManage ? 'Cancel' : 'Back'}</Button>
+            {canManage && (
             <Button type="primary" htmlType="submit" loading={saveMut.isPending}>
               {isEdit ? 'Update Order' : 'Create Order'}
             </Button>
+            )}
           </div>
         </Form>
       </Card>

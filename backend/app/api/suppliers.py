@@ -5,7 +5,7 @@ from app.database import get_db
 from app.models.supplier import Supplier, supplier_materials
 from app.models.inventory import InventoryItem
 from app.schemas.contacts import SupplierCreate, SupplierUpdate, SupplierOut
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import require_permission
 from app.services.audit import log_audit
 from app.models.user import User
 import math
@@ -20,7 +20,7 @@ async def list_suppliers(
     search: str = Query("", max_length=100),
     material_id: int | None = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("suppliers.view")),
 ):
     query = select(Supplier).where(Supplier.is_active == True)
     count_query = select(func.count(Supplier.id.distinct())).where(Supplier.is_active == True)
@@ -59,7 +59,7 @@ async def list_suppliers(
 
 
 @router.get("/{supplier_id}", response_model=SupplierOut)
-async def get_supplier(supplier_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def get_supplier(supplier_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("suppliers.view"))):
     result = await db.execute(select(Supplier).where(Supplier.id == supplier_id, Supplier.is_active == True))
     supplier = result.scalar_one_or_none()
     if not supplier:
@@ -75,7 +75,7 @@ async def _resolve_materials(db: AsyncSession, ids: list[int] | None) -> list[In
 
 
 @router.post("", response_model=SupplierOut, status_code=201)
-async def create_supplier(data: SupplierCreate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def create_supplier(data: SupplierCreate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("suppliers.manage"))):
     payload = data.model_dump()
     material_ids = payload.pop("material_ids", None) or []
     supplier = Supplier(**payload)
@@ -89,7 +89,7 @@ async def create_supplier(data: SupplierCreate, request: Request, db: AsyncSessi
 
 
 @router.put("/{supplier_id}", response_model=SupplierOut)
-async def update_supplier(supplier_id: int, data: SupplierUpdate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def update_supplier(supplier_id: int, data: SupplierUpdate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("suppliers.manage"))):
     result = await db.execute(select(Supplier).where(Supplier.id == supplier_id, Supplier.is_active == True))
     supplier = result.scalar_one_or_none()
     if not supplier:
@@ -110,7 +110,7 @@ async def update_supplier(supplier_id: int, data: SupplierUpdate, request: Reque
 
 
 @router.delete("/{supplier_id}", status_code=204)
-async def delete_supplier(supplier_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_roles("super_admin", "admin"))):
+async def delete_supplier(supplier_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("records.cancel"))):
     """Soft delete: the supplier disappears from lists, its orders keep pointing at it."""
     supplier = (await db.execute(select(Supplier).where(Supplier.id == supplier_id, Supplier.is_active == True))).scalar_one_or_none()  # noqa: E712
     if not supplier:

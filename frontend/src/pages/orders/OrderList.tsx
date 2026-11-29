@@ -46,8 +46,14 @@ export default function OrderList() {
   const navigate = useNavigate();
   const screens = useBreakpoint();
   const isMobile = !screens.md;
-  const { user } = useAuth();
-  const isAdminOrSuper = user?.role === 'super_admin' || user?.role === 'admin';
+  const { can } = useAuth();
+  const canManage = can('orders.manage');
+  const canCancel = can('records.cancel');
+  const showMoney = can('financials.view');
+  const canPay = can('financials.manage');
+  const canBill = can('billing.view');
+  const canSeeJobs = can('jobs.view_all');
+  const canMakeJobs = can('jobs.manage');
 
   useEffect(() => {
     const cid = searchParams.get('customer_id');
@@ -209,14 +215,14 @@ export default function OrderList() {
       align: 'right' as const,
       render: (v: number | null) => v?.toLocaleString('en-IN') ?? '—',
     }]),
-    {
+    ...(showMoney ? [{
       title: 'Total',
       dataIndex: 'total',
       width: 100,
       align: 'right' as const,
       render: (v: number) => `₹${v.toLocaleString('en-IN')}`,
-    },
-    ...(isPurchaseView ? [{
+    }] : []),
+    ...(isPurchaseView && showMoney ? [{
       title: 'Payment Recorded',
       key: 'payment',
       width: 190,
@@ -241,51 +247,51 @@ export default function OrderList() {
       render: (_: unknown, r: Order) => (
         <Space size="small" wrap>
           <Button size="small" icon={<EyeOutlined />} onClick={() => navigate(`/orders/${r.id}/edit?type=${r.order_type}`)}>Details</Button>
-          {r.print_job_id && (
+          {r.print_job_id && canSeeJobs && (
             <Button size="small" icon={<FileTextOutlined />} onClick={() => navigate(`/jobs/${r.print_job_id}/edit`)}>
               View Job
             </Button>
           )}
-          {r.order_type === 'sale' && r.status === 'confirmed' && !r.print_job_id && (
+          {r.order_type === 'sale' && r.status === 'confirmed' && !r.print_job_id && canMakeJobs && (
             <Button size="small" icon={<PlusOutlined />} onClick={() => navigate(`/jobs/new?order_id=${r.id}`)}>
               Create Job
             </Button>
           )}
-          {r.status === 'draft' && (
+          {canManage && r.status === 'draft' && (
             <>
               <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => confirmMut.mutate(r.id)}>
                 {r.order_type === 'purchase' ? 'Place' : 'Confirm'}
               </Button>
-              {isAdminOrSuper && (
+              {canCancel && (
                 <Button size="small" danger icon={<CloseOutlined />} onClick={() => cancelMut.mutate(r.id)}>Cancel</Button>
               )}
             </>
           )}
-          {r.status === 'placed' && (
+          {canManage && r.status === 'placed' && (
             <>
               <Button size="small" type="primary" icon={<CheckOutlined />} style={{ background: '#52c41a' }} onClick={() => receiveMut.mutate(r.id)}>Receive</Button>
-              {isAdminOrSuper && (
+              {canCancel && (
                 <Button size="small" danger icon={<CloseOutlined />} onClick={() => cancelMut.mutate(r.id)}>Cancel</Button>
               )}
             </>
           )}
-          {r.status === 'confirmed' && (
+          {canManage && r.status === 'confirmed' && (
             <>
               <Button size="small" type="primary" icon={<TrophyOutlined />} style={{ background: '#52c41a' }} onClick={() => completeMut.mutate(r.id)}>Complete</Button>
-              {isAdminOrSuper && (
+              {canCancel && (
                 <Button size="small" danger icon={<CloseOutlined />} onClick={() => cancelMut.mutate(r.id)}>Cancel</Button>
               )}
             </>
           )}
-          {r.order_type === 'purchase' && r.status === 'received' && r.balance_due > 0 && (
+          {r.order_type === 'purchase' && r.status === 'received' && canPay && r.balance_due != null && r.balance_due > 0 && (
             <Button size="small" type="primary" icon={<WalletOutlined />} onClick={() => setPaymentOrder(r)}>Record Payment</Button>
           )}
-          {r.order_type === 'purchase' && r.status === 'received' && r.balance_due <= 0 && (
+          {r.order_type === 'purchase' && r.status === 'received' && canManage && r.balance_due != null && r.balance_due <= 0 && (
             <Button size="small" type="primary" icon={<TrophyOutlined />} style={{ background: '#52c41a' }} onClick={() => completeMut.mutate(r.id)}>
               Complete &amp; Paid
             </Button>
           )}
-          {r.order_type === 'purchase' && (r.status === 'completed' || (r.status === 'received' && r.payments.length > 0)) && (
+          {r.order_type === 'purchase' && showMoney && (r.status === 'completed' || (r.status === 'received' && r.payments.length > 0)) && (
             <Button size="small" icon={<WalletOutlined />} onClick={() => setPaymentOrder(r)}>Payments</Button>
           )}
           {r.order_type === 'purchase' && r.status !== 'cancelled' && (
@@ -294,7 +300,7 @@ export default function OrderList() {
               <Button size="small" icon={<MailOutlined />} onClick={() => setEmailOrder(r)}>Draft Email</Button>
             </>
           )}
-          {r.order_type === 'sale' && r.status !== 'cancelled' && (
+          {r.order_type === 'sale' && r.status !== 'cancelled' && canBill && (
             <Button
               size="small"
               icon={<FilePdfOutlined />}
@@ -303,7 +309,7 @@ export default function OrderList() {
               Invoice
             </Button>
           )}
-          {r.order_type === 'sale' && (
+          {r.order_type === 'sale' && canManage && (
             <Button
               size="small"
               icon={<ShareAltOutlined />}
@@ -320,36 +326,37 @@ export default function OrderList() {
 
   const renderMobileItem = (r: Order) => {
     const items: { key: string; label: React.ReactNode; danger?: boolean; onClick: () => void }[] = [];
-    if (r.print_job_id) {
+    if (r.print_job_id && canSeeJobs) {
       items.push({ key: 'view-job', label: <span><FileTextOutlined /> View Job Card</span>, onClick: () => navigate(`/jobs/${r.print_job_id}/edit`) });
     }
-    if (r.status === 'draft') {
+    if (canManage && r.status === 'draft') {
       items.push({
         key: 'confirm',
         label: <span><CheckOutlined /> {r.order_type === 'purchase' ? 'Place' : 'Confirm'}</span>,
         onClick: () => confirmMut.mutate(r.id),
       });
-      if (isAdminOrSuper) {
+      if (canCancel) {
         items.push({ key: 'cancel', label: <span><CloseOutlined /> Cancel</span>, danger: true, onClick: () => cancelMut.mutate(r.id) });
       }
-    } else if (r.status === 'placed') {
+    } else if (canManage && r.status === 'placed') {
       items.push({ key: 'receive', label: <span><CheckOutlined /> Receive</span>, onClick: () => receiveMut.mutate(r.id) });
-      if (isAdminOrSuper) {
+      if (canCancel) {
         items.push({ key: 'cancel', label: <span><CloseOutlined /> Cancel</span>, danger: true, onClick: () => cancelMut.mutate(r.id) });
       }
-    } else if (r.status === 'confirmed') {
+    } else if (canManage && r.status === 'confirmed') {
       items.push({ key: 'complete', label: <span><TrophyOutlined /> Complete</span>, onClick: () => completeMut.mutate(r.id) });
-      if (isAdminOrSuper) {
+      if (canCancel) {
         items.push({ key: 'cancel', label: <span><CloseOutlined /> Cancel</span>, danger: true, onClick: () => cancelMut.mutate(r.id) });
       }
-    } else if (r.order_type === 'purchase' && r.status === 'received') {
-      if (r.balance_due > 0) {
+    } else if (r.order_type === 'purchase' && r.status === 'received' && showMoney) {
+      if (r.balance_due != null && r.balance_due > 0) {
+        if (canPay)
         items.push({ key: 'payment', label: <span><WalletOutlined /> Record Payment</span>, onClick: () => setPaymentOrder(r) });
       } else {
         items.push({ key: 'complete', label: <span><TrophyOutlined /> Complete &amp; Paid</span>, onClick: () => completeMut.mutate(r.id) });
         items.push({ key: 'payments', label: <span><WalletOutlined /> Payments</span>, onClick: () => setPaymentOrder(r) });
       }
-    } else if (r.order_type === 'purchase' && r.status === 'completed') {
+    } else if (r.order_type === 'purchase' && r.status === 'completed' && showMoney) {
       items.push({ key: 'payments', label: <span><WalletOutlined /> Payments</span>, onClick: () => setPaymentOrder(r) });
     }
     if (r.order_type === 'purchase' && r.status !== 'cancelled') {
@@ -357,10 +364,10 @@ export default function OrderList() {
       items.push({ key: 'po-email', label: <span><MailOutlined /> Draft Email</span>, onClick: () => setEmailOrder(r) });
     }
     if (r.order_type === 'sale') {
-      if (r.status !== 'cancelled') {
+      if (r.status !== 'cancelled' && canBill) {
         items.push({ key: 'invoice', label: <span><FilePdfOutlined /> Invoice</span>, onClick: () => navigate(`/billing?order_number=${r.order_number}`) });
       }
-      items.push({ key: 'share', label: <span><ShareAltOutlined /> Share Tracking Link</span>, onClick: () => handleShare(r) });
+      if (canManage) items.push({ key: 'share', label: <span><ShareAltOutlined /> Share Tracking Link</span>, onClick: () => handleShare(r) });
     }
     return (
       <List.Item style={{ padding: 0, border: 'none', marginBottom: 8 }}>
@@ -390,10 +397,12 @@ export default function OrderList() {
                 {r.paper_type && <span>• {r.paper_type}{r.gsm ? ` ${r.gsm}gsm` : ''}</span>}
                 {r.qty && <span>• Qty {r.qty.toLocaleString('en-IN')}</span>}
               </div>
+              {showMoney && (
               <div style={{ fontSize: 15, fontWeight: 600, marginTop: 6, color: '#1890ff' }}>
                 ₹{r.total.toLocaleString('en-IN')}
               </div>
-              {r.order_type === 'purchase' && (r.status === 'received' || r.status === 'completed') && (
+              )}
+              {showMoney && r.order_type === 'purchase' && (r.status === 'received' || r.status === 'completed') && (
                 <div style={{ marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
                   <PaymentSummary order={r} />
                 </div>
@@ -428,9 +437,11 @@ export default function OrderList() {
         <Typography.Title level={4} style={{ margin: 0 }}>
           {orderType === 'sale' ? 'Sales Orders' : orderType === 'purchase' ? 'Purchase Orders' : 'Orders'}
         </Typography.Title>
+        {canManage && (
         <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate(orderType ? `/orders/new?type=${orderType}` : '/orders/new')}>
           {isMobile ? 'New' : 'New Order/Enquiry'}
         </Button>
+        )}
       </div>
       <Card bodyStyle={{ padding: isMobile ? 12 : 0 }}>
         <div
@@ -505,7 +516,8 @@ export default function OrderList() {
 
       <RecordPaymentModal
         order={paymentOrder}
-        canDelete={isAdminOrSuper}
+        canDelete={canCancel && canPay}
+        canRecord={canPay}
         onClose={() => setPaymentOrder(null)}
         onChanged={() => invalidateUnified()}
       />

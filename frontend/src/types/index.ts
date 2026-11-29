@@ -5,10 +5,44 @@ export interface User {
   email: string;
   full_name: string;
   role: 'super_admin' | 'admin' | 'manager' | 'operator';
-  /** Stages an operator works on; operators only see job cards waiting on these. */
+  /** Stages the user works on; without "jobs.view_all" they only see job cards waiting on these. */
   production_stages: ProductionSection[];
   is_active: boolean;
   created_at: string;
+  /** What the user may do (keys from the access catalogue). Only present on /auth/me. */
+  permissions?: PermissionKey[];
+}
+
+export type PermissionKey =
+  | 'dashboard.view'
+  | 'customers.view' | 'customers.manage'
+  | 'orders.view' | 'orders.manage'
+  | 'suppliers.view' | 'suppliers.manage'
+  | 'jobs.view_all' | 'jobs.manage'
+  | 'inventory.view' | 'inventory.manage'
+  | 'financials.view' | 'financials.manage'
+  | 'billing.view' | 'billing.manage'
+  | 'costing.use' | 'logs.view' | 'records.cancel';
+
+export interface PermissionInfo {
+  key: PermissionKey;
+  label: string;
+  group: string;
+  description: string;
+}
+
+export interface RoleAccess {
+  role: 'admin' | 'manager' | 'operator';
+  label: string;
+  editable: boolean;
+  granted: PermissionKey[];
+  defaults: PermissionKey[];
+}
+
+export interface AccessSnapshot {
+  permissions: PermissionInfo[];
+  implies: Partial<Record<PermissionKey, PermissionKey>>;
+  roles: RoleAccess[];
 }
 
 export interface Token {

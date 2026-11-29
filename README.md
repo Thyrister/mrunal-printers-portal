@@ -107,24 +107,45 @@ npm run build           # output in frontend/dist — serve as a static site wit
 `frontend/nginx.conf` is a ready-made config for serving `dist/` with the
 `/api` proxy and SPA fallback.
 
-## Roles
+## Roles and permissions
 
-| Role | Access |
+What each role can do is a set of permissions, which an admin edits in
+**Settings → Access Control** (a tick-box matrix, saved per role, with a
+"Defaults" button). Changes apply to signed-in users within a minute and are
+written to the activity log.
+
+| Role | Default access |
 |---|---|
-| `super_admin`, `admin` | Everything, including Cost Calculator, Activity Logs and user management |
-| `manager` | Everything except Cost Calculator and Activity Logs |
-| `operator` | Job Cards and Settings only, limited to their production stages (below) |
+| `super_admin`, `admin` | Everything. Fixed: this cannot be edited, so nobody can lock themselves out. Settings and user management are admin-only. |
+| `manager` | Customers, suppliers, sales and purchase orders, every job card and inventory, **without any money**: no dashboard, billing, cost calculator or activity logs, and no order values, rates, taxes, payments or stock costs. Cannot cancel or delete records. |
+| `operator` | Only the job cards waiting at their assigned production stages. |
+
+Permissions (each "manage" includes its "view"): dashboard, customers, orders,
+suppliers, job cards (see every / manage), inventory, financials (view / edit
+prices and payments), billing (view / issue invoices), cost calculator,
+activity logs, and cancel/delete records.
+
+Without **Financials: view** the API leaves out every price, value, tax and
+payment (they come back empty), and the screens hide them. Without
+**Financials: edit**, order edits keep the existing prices, tax and billing
+choice; a new order is saved unpriced for an admin to fill in before it is
+invoiced or a purchase order is placed.
 
 ### Production stages
 
-An operator is assigned production stages (printing, UV, lamination, ... transport)
-under **Settings → User Management**. On **Job Cards** (shown as "My Job Cards") they get a
-list of the job cards currently waiting on their stages, one tab per stage with a count.
-They can open and update only those, and only that stage's own fields; the rest of the job
-card (party details, cutting, materials) is read-only. When they complete their stage the job
-card moves to the next stage and leaves their list. An operator with no stages sees nothing.
-Overall job status (start, cancel, deliver) and billing stay with admins and managers.
-Admins and managers see every job card and can filter by stage.
+Users are assigned production stages (printing, UV, lamination, ... transport)
+under **Settings → User Management**. A user without **See every job card** gets
+**Job Cards** (shown as "My Job Cards") as a list of the cards currently waiting
+on their stages, one tab per stage with a count. They can open and update only
+those, and only that stage's own fields; the rest of the job card (party
+details, cutting, materials) is read-only unless they also hold **Manage job
+cards**. When they complete their stage the card moves to the next stage and
+leaves their list. Someone with no stages sees nothing. They can also read the
+order behind a job card they may open, but not other orders.
+
+Upgrading: migration 039 adds `role_permissions`. Existing managers lose the
+dashboard, billing, cost calculator, activity logs and money views until an
+admin grants them back.
 
 ## Notes
 

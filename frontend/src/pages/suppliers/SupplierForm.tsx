@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { suppliersApi } from '../../api/suppliers';
 import { inventoryApi } from '../../api/inventory';
+import { useAuth } from '../../context/AuthContext';
 
 // Phone: digits, +, -, spaces, 7–20 chars
 const PHONE_RULE = {
@@ -25,6 +26,7 @@ export default function SupplierForm() {
   const { id } = useParams();
   const isEdit = Boolean(id);
   const navigate = useNavigate();
+  const { can } = useAuth();
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
 
@@ -38,6 +40,7 @@ export default function SupplierForm() {
   const { data: materialsData } = useQuery({
     queryKey: ['materials', 'all-for-supplier'],
     queryFn: () => inventoryApi.list(),
+    enabled: can('inventory.view'),
   });
 
   useEffect(() => {

@@ -43,8 +43,9 @@ function formatBytes(bytes: number) {
 const { useBreakpoint } = Grid;
 
 export default function OrderAttachments({ orderId }: Props) {
-  const { user } = useAuth();
-  const isAdmin = user?.role === 'super_admin' || user?.role === 'admin';
+  const { can } = useAuth();
+  const canUpload = can('orders.manage');
+  const isAdmin = can('orders.manage') && can('records.cancel');
   const queryClient = useQueryClient();
   const [uploading, setUploading] = useState(false);
   const [preview, setPreview] = useState<{ att: OrderAttachment; url: string } | null>(null);
@@ -176,7 +177,7 @@ export default function OrderAttachments({ orderId }: Props) {
           <Tag>{attachments.length}</Tag>
         </Space>
       }
-      extra={
+      extra={canUpload ? (
         <Upload beforeUpload={beforeUpload} showUploadList={false} multiple={false}>
           <Button
             type="primary"
@@ -187,11 +188,11 @@ export default function OrderAttachments({ orderId }: Props) {
             Upload PDF / Image
           </Button>
         </Upload>
-      }
+      ) : undefined}
     >
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
         Accepted: PDF, JPG, PNG, WEBP, GIF (max 10 MB).
-        {!isAdmin && ' Only Admin / Super Admin can delete or replace attachments.'}
+        {!isAdmin && ' You do not have permission to delete or replace attachments.'}
       </Typography.Paragraph>
 
       {isLoading ? null : attachments.length === 0 ? (

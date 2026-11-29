@@ -1,10 +1,14 @@
 """Who may do what. Every role check outside the route decorators goes
 through this module.
 
-Production access: admins and managers see every job card. An operator is
-assigned production stages (printing, lamination, ...) and sees and edits only
-the job cards that are currently waiting on one of them, changing only that
-stage's own fields.
+What each role may do is a set of permissions (see ``domain.access``) that an
+admin edits in Settings; ``get_current_user`` attaches the user's set as
+``user.granted``.
+
+Production access: a user holding ``jobs.view_all`` sees every job card. Anyone
+else is assigned production stages (printing, lamination, ...) and sees only the
+job cards currently waiting on one of them. Without ``jobs.manage`` they also
+change only that stage's own fields.
 """
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
@@ -30,8 +34,26 @@ def is_admin(role: str) -> bool:
     return role in ADMINS
 
 
-def is_operator(user: "User") -> bool:
-    return user.role == OPERATOR
+def granted(user: "User") -> frozenset[str]:
+    """The user's permissions; none if they were never loaded (deny by default)."""
+    return getattr(user, "granted", frozenset())
+
+
+def has(user: "User", key: str) -> bool:
+    return key in granted(user)
+
+
+def has_all(user: "User", keys: Iterable[str]) -> bool:
+    return set(keys) <= granted(user)
+
+
+def ensure(user: "User", key: str, message: str = "You do not have permission to do this") -> None:
+    if not has(user, key):
+        raise PermissionDenied(message)
+
+
+def sees_all_jobs(user: "User") -> bool:
+    return has(user, "jobs.view_all")
 
 
 def operator_stages(user: "User") -> frozenset[str]:
@@ -40,7 +62,7 @@ def operator_stages(user: "User") -> frozenset[str]:
 
 
 def can_view_job(user: "User", order: "Order") -> bool:
-    if not is_operator(user):
+    if sees_all_jobs(user):
         return True
     return order.current_stage in operator_stages(user) and order.job_status in EDITABLE_JOB_STATUSES
 
@@ -53,9 +75,9 @@ def ensure_can_view_job(user: "User", order: "Order") -> None:
 def ensure_can_edit_job_fields(
     user: "User", order: "Order", fields: Iterable[str], stage_fields: Iterable[str],
 ) -> None:
-    """Operators change only the fields of the stage the job card is waiting on.
-    Quantities the server derives from the stage chain are always allowed."""
-    if not is_operator(user):
+    """Users without ``jobs.manage`` change only the fields of the stage the job card
+    is waiting on. Quantities the server derives from the stage chain are always allowed."""
+    if has(user, "jobs.manage"):
         return
     ensure_can_view_job(user, order)
     allowed = set(stage_fields) | set(DERIVED_QTY_FIELDS)
@@ -67,9 +89,9 @@ def ensure_can_edit_job_fields(
 
 
 def ensure_can_change_job_status(user: "User", target: str) -> None:
-    """The job card's overall status spans every stage; operators move work on
+    """The job card's overall status spans every stage; stage workers move work on
     through their stage's own status instead."""
-    if is_operator(user):
-        raise PermissionDenied("Only office staff can change a job card's overall status")
-    if target == "cancelled" and not is_admin(user.role):
-        raise PermissionDenied("Only admin can cancel print jobs")
+    if not has(user, "jobs.manage"):
+        raise PermissionDenied("You cannot change a job card's overall status")
+    if target == "cancelled" and not has(user, "records.cancel"):
+        raise PermissionDenied("You cannot cancel print jobs")

@@ -3,6 +3,8 @@ import { Card, Typography, Form, Input, Button, Table, Modal, Select, InputNumbe
 import { PlusOutlined, EditOutlined, DeleteOutlined, UserAddOutlined, LockOutlined, StopOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { authApi } from '../../api/auth';
+import { accessApi } from '../../api/access';
+import AccessControl from './AccessControl';
 import { useAuth } from '../../context/AuthContext';
 import type { User, DropdownOption, ProductionSection } from '../../types';
 import { SECTION_LABELS, SECTION_ORDER } from '../../constants/productionSections';
@@ -20,8 +22,11 @@ const ROLE_LABELS: Record<string, string> = {
   super_admin: 'Super Admin', admin: 'Admin', manager: 'Manager', operator: 'Operator',
 };
 
-function StageTags({ user }: { user: User }) {
-  if (user.role !== 'operator') return <Typography.Text type="secondary">All job cards</Typography.Text>;
+/** Roles that are limited to production stages (admins always see everything). */
+const STAGE_ROLES = ['manager', 'operator'];
+
+function StageTags({ user, seesAll }: { user: User; seesAll: boolean }) {
+  if (!STAGE_ROLES.includes(user.role) || seesAll) return <Typography.Text type="secondary">All job cards</Typography.Text>;
   if (user.production_stages.length === 0) return <Tag color="warning">No stages assigned</Tag>;
   return (
     <Space size={[4, 4]} wrap>
@@ -41,7 +46,10 @@ export default function Settings() {
   const editRole = Form.useWatch('role', editForm);
   const [pwForm] = Form.useForm();
 
-  const { data: users } = useQuery({ queryKey: ['users'], queryFn: authApi.listUsers });
+  const isAdmin = currentUser?.role === 'super_admin' || currentUser?.role === 'admin';
+  const { data: users } = useQuery({ queryKey: ['users'], queryFn: authApi.listUsers, enabled: isAdmin });
+  const { data: access } = useQuery({ queryKey: ['access'], queryFn: accessApi.get, enabled: isAdmin });
+  const seesAllJobs = (role: string) => access?.roles.find((r) => r.role === role)?.granted.includes('jobs.view_all') ?? true;
 
   const createUserMut = useMutation({
     mutationFn: authApi.createUser,
@@ -175,7 +183,7 @@ export default function Settings() {
                     {
                       title: 'Sees job cards at',
                       key: 'stages',
-                      render: (_: unknown, r: User) => <StageTags user={r} />,
+                      render: (_: unknown, r: User) => <StageTags user={r} seesAll={seesAllJobs(r.role)} />,
                     },
                     { title: 'Active', dataIndex: 'is_active', render: (v: boolean) => v ? 'Yes' : 'No' },
                     {
@@ -217,6 +225,11 @@ export default function Settings() {
                 />
               </Card>
             ),
+          }] : []),
+          ...(isAdmin ? [{
+            key: 'access',
+            label: 'Access Control',
+            children: <AccessControl />,
           }] : []),
           ...(currentUser?.role === 'super_admin' || currentUser?.role === 'admin' ? [{
             key: 'dropdowns',
@@ -295,11 +308,11 @@ export default function Settings() {
           <Form.Item name="role" label="Role" rules={[{ required: true }]}>
             <Select options={ASSIGNABLE_ROLES} />
           </Form.Item>
-          {newUserRole === 'operator' && (
+          {STAGE_ROLES.includes(newUserRole) && (
             <Form.Item
               name="production_stages"
               label="Production stages"
-              extra="The operator sees and updates only the job cards currently waiting on these stages."
+              extra="Unless their role may see every job card (see Access Control), they see and update only the job cards currently waiting on these stages."
             >
               <Select mode="multiple" options={STAGE_OPTIONS} placeholder="Pick one or more stages" />
             </Form.Item>
@@ -327,11 +340,11 @@ export default function Settings() {
           <Form.Item name="role" label="Role" rules={[{ required: true }]}>
             <Select options={ASSIGNABLE_ROLES} disabled={editing?.id === currentUser?.id} />
           </Form.Item>
-          {editRole === 'operator' && (
+          {STAGE_ROLES.includes(editRole) && (
             <Form.Item
               name="production_stages"
               label="Production stages"
-              extra="The operator sees and updates only the job cards currently waiting on these stages. With none selected they see no job cards."
+              extra="Unless their role may see every job card (see Access Control), they see and update only the job cards currently waiting on these stages. With none selected they see none."
             >
               <Select mode="multiple" options={STAGE_OPTIONS} placeholder="Pick one or more stages" />
             </Form.Item>

@@ -30,9 +30,9 @@ const statusColors: Record<string, string> = {
 export default function Billing() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const isAdmin = user?.role === 'super_admin' || user?.role === 'admin';
-  const canIssue = isAdmin || user?.role === 'manager';
+  const { can } = useAuth();
+  const isAdmin = can('records.cancel') && can('billing.manage');
+  const canIssue = can('billing.manage');
   const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');

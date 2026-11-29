@@ -27,8 +27,8 @@ export default function InvoiceEdit() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const canIssue = ['super_admin', 'admin', 'manager'].includes(user?.role ?? '');
+  const { can } = useAuth();
+  const canIssue = can('billing.manage');
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);

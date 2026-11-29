@@ -1,10 +1,9 @@
 """Order attachments API — upload PDF/image files for orders.
 
 Permissions:
-- Upload (POST):       any authenticated user
-- List/Download (GET): any authenticated user
-- Update/Replace (PUT): admin / super_admin only
-- Delete (DELETE):     admin / super_admin only
+- List/Download (GET): orders.view, or access to the job card on that order
+- Upload (POST):       orders.manage
+- Update/Replace (PUT), Delete (DELETE): orders.manage and records.cancel
 """
 import uuid
 import mimetypes
@@ -17,7 +16,8 @@ from app.database import get_db
 from app.models.user import User
 from app.models.order import Order
 from app.models.order_attachment import OrderAttachment
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import get_current_user, require_permission
+from app.domain import permissions
 from app.services.audit import log_audit
 from app.services.storage import get_storage
 
@@ -57,6 +57,15 @@ async def _get_order_or_404(db: AsyncSession, order_id: int) -> Order:
     return order
 
 
+async def _readable_order(db: AsyncSession, order_id: int, user: User) -> Order:
+    order = await _get_order_or_404(db, order_id)
+    if not permissions.has(user, "orders.view") and not (
+        order.job_number is not None and permissions.can_view_job(user, order)
+    ):
+        raise HTTPException(status_code=403, detail="You do not have permission to view this order")
+    return order
+
+
 async def _save_upload(file: UploadFile, order_id: int) -> tuple[str, str, int, str, str]:
     """Validate + save an upload. Returns (stored_filename, storage_key, size, file_type, mime)."""
     mime = file.content_type or mimetypes.guess_type(file.filename or "")[0] or ""
@@ -85,7 +94,7 @@ async def list_attachments(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await _get_order_or_404(db, order_id)
+    await _readable_order(db, order_id, user)
     result = await db.execute(
         select(OrderAttachment).where(OrderAttachment.order_id == order_id).order_by(OrderAttachment.uploaded_at.desc())
     )
@@ -106,7 +115,7 @@ async def upload_attachment(
     request: Request,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("orders.manage")),
 ):
     await _get_order_or_404(db, order_id)
     stored, rel_path, size, ftype, mime = await _save_upload(file, order_id)
@@ -142,6 +151,7 @@ async def download_attachment(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    await _readable_order(db, order_id, user)
     result = await db.execute(
         select(OrderAttachment).where(
             OrderAttachment.id == attachment_id,
@@ -162,7 +172,7 @@ async def replace_attachment(
     request: Request,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("super_admin", "admin")),
+    user: User = Depends(require_permission("orders.manage", "records.cancel")),
 ):
     """Replace the file content of an existing attachment. Admin/Super Admin only."""
     result = await db.execute(
@@ -208,7 +218,7 @@ async def delete_attachment(
     attachment_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("super_admin", "admin")),
+    user: User = Depends(require_permission("orders.manage", "records.cancel")),
 ):
     """Delete an attachment. Admin/Super Admin only."""
     result = await db.execute(
