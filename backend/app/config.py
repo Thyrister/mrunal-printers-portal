@@ -22,10 +22,6 @@ class Settings(BaseSettings):
     # CORS
     BACKEND_CORS_ORIGINS: str = '["http://localhost:5173","http://localhost:3000"]'
 
-    # Department-flow prototype (unauthenticated "new approach" sandbox).
-    # Set to false to remove the whole /api/flow surface.
-    FLOW_PROTOTYPE_ENABLED: bool = True
-
     # Upload
     UPLOAD_DIR: str = "./uploads"
     MAX_UPLOAD_SIZE_MB: int = 5
@@ -57,6 +53,8 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         case_sensitive = True
+        # Deployed .env files may still carry retired keys such as FLOW_PROTOTYPE_ENABLED.
+        extra = "ignore"
 
 
 settings = Settings()

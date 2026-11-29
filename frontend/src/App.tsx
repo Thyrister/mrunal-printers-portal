@@ -5,8 +5,6 @@ import { useAuth } from './context/AuthContext';
 import ErrorBoundary from './components/ErrorBoundary';
 import AppLayout from './components/Layout';
 import Login from './pages/Login';
-import { FlowProvider } from './flow/FlowContext';
-import { FLOW_ENABLED } from './flow/enabled';
 
 // Lazy-load all page components for code splitting
 const Dashboard = React.lazy(() => import('./pages/Dashboard'));
@@ -25,16 +23,6 @@ const Settings = React.lazy(() => import('./pages/settings/Settings'));
 const ActivityLogs = React.lazy(() => import('./pages/ActivityLogs'));
 const CostCalculator = React.lazy(() => import('./pages/cost-calculator/CostCalculator'));
 const OrderTrack = React.lazy(() => import('./pages/public/OrderTrack'));
-
-// ── Department-flow prototype (no login required) ──
-// Marked pure so they drop out of the bundle when FLOW_ENABLED is false.
-const FlowLayout = /* @__PURE__ */ React.lazy(() => import('./flow/FlowLayout'));
-const FlowHome = /* @__PURE__ */ React.lazy(() => import('./flow/pages/FlowHome'));
-const SalesList = /* @__PURE__ */ React.lazy(() => import('./flow/pages/SalesList'));
-const SalesForm = /* @__PURE__ */ React.lazy(() => import('./flow/pages/SalesForm'));
-const PlanningList = /* @__PURE__ */ React.lazy(() => import('./flow/pages/PlanningList'));
-const PlanningDetail = /* @__PURE__ */ React.lazy(() => import('./flow/pages/PlanningDetail'));
-const PurchasingList = /* @__PURE__ */ React.lazy(() => import('./flow/pages/PurchasingList'));
 
 const PageLoader = () => (
   <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '60vh' }}>
@@ -62,27 +50,6 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/track/:token" element={<OrderTrack />} />
-
-          {/* New department flow — deliberately unauthenticated while the
-              approach is being finalized. */}
-          {FLOW_ENABLED && (
-          <Route
-            path="/flow"
-            element={
-              <FlowProvider>
-                <FlowLayout />
-              </FlowProvider>
-            }
-          >
-            <Route index element={<FlowHome />} />
-            <Route path="sales" element={<SalesList />} />
-            <Route path="sales/new" element={<SalesForm />} />
-            <Route path="sales/:id/edit" element={<SalesForm />} />
-            <Route path="planning" element={<PlanningList />} />
-            <Route path="planning/:id" element={<PlanningDetail />} />
-            <Route path="purchasing" element={<PurchasingList />} />
-          </Route>
-          )}
           <Route
             element={
               <ProtectedRoute>

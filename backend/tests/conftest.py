@@ -27,7 +27,6 @@ def _test_database_url() -> str:
 
 os.environ["DATABASE_URL"] = _test_database_url()
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-pytest-only-0123456789abcdef")
-os.environ["FLOW_PROTOTYPE_ENABLED"] = "false"
 
 import httpx  # noqa: E402
 from sqlalchemy import text  # noqa: E402

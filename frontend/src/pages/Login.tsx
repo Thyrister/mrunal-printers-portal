@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { Form, Input, Button, Typography, message } from 'antd';
-import { MailOutlined, LockOutlined, ExperimentOutlined, ArrowRightOutlined } from '@ant-design/icons';
+import { MailOutlined, LockOutlined } from '@ant-design/icons';
 import { useAuth } from '../context/AuthContext';
-import { FLOW_ENABLED } from '../flow/enabled';
 import { useNavigate, Navigate } from 'react-router-dom';
 
 export default function Login() {
@@ -172,40 +171,6 @@ export default function Login() {
             </Button>
           </Form.Item>
         </Form>
-
-        {/* Entry point to the new department flow — no sign-in needed while
-            the approach is still being finalized. */}
-        {FLOW_ENABLED && (
-        <div style={{ marginTop: 28 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-            <div style={{ flex: 1, height: 1, background: '#E8DDD0' }} />
-            <Typography.Text style={{ fontSize: 12, color: '#B8A690' }}>or</Typography.Text>
-            <div style={{ flex: 1, height: 1, background: '#E8DDD0' }} />
-          </div>
-          <Button
-            block
-            icon={<ExperimentOutlined />}
-            onClick={() => navigate('/flow')}
-            style={{
-              height: 48,
-              borderRadius: 12,
-              fontSize: 14,
-              fontWeight: 600,
-              fontFamily: "'Poppins', sans-serif",
-              color: '#6B4E2E',
-              background: '#F5EDE0',
-              border: '1.5px dashed #C9B393',
-            }}
-          >
-            Try the New Order Flow <ArrowRightOutlined />
-          </Button>
-          <Typography.Paragraph
-            style={{ fontSize: 11, color: '#B8A690', textAlign: 'center', margin: '10px 0 0' }}
-          >
-            Sales → Production Planning → Purchasing. Preview, no sign-in required.
-          </Typography.Paragraph>
-        </div>
-        )}
 
         <div style={{ textAlign: 'center', marginTop: 28 }}>
           <Typography.Text style={{ fontSize: 12, color: '#B8A690' }}>

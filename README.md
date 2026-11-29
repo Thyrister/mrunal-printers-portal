@@ -45,7 +45,6 @@ Key settings in `backend/.env`:
 - `DATABASE_URL` — e.g. `postgresql+asyncpg://user:password@localhost:5432/mrunal_printers`
 - `SECRET_KEY` — generate with `openssl rand -hex 32`; signs login tokens
 - `BACKEND_CORS_ORIGINS` — JSON list of the frontend's origin(s)
-- `FLOW_PROTOTYPE_ENABLED` — `true`/`false`, see *Order Flow prototype* below
 
 PDF generation (invoices, job cards) needs the WeasyPrint system libraries
 (Pango); `backend/Dockerfile` lists them. API docs are served at `/docs` when
@@ -79,19 +78,6 @@ npm run build           # output in frontend/dist — serve as a static site wit
 | `super_admin`, `admin` | Everything, including Cost Calculator, Activity Logs and user management |
 | `manager` | Everything except Cost Calculator and Activity Logs |
 | `operator` | Print Jobs and Settings only |
-
-## Order Flow prototype
-
-`/flow` (frontend) and `/api/flow` (backend) hold a prototype of a
-Sales → Production Planning → Purchasing workflow. It is **deliberately
-unauthenticated**: departments are simulated with a role switcher, not real
-logins. It uses its own tables but the real raw-material stock, and it creates
-real orders and print jobs.
-
-The backend serves it unless `FLOW_PROTOTYPE_ENABLED=false` (the code
-defaults to `true`; `.env.example` sets `false`). The frontend includes it only
-when built with `VITE_FLOW_PROTOTYPE=true`. Add authentication
-before enabling it anywhere public.
 
 ## Notes
 
