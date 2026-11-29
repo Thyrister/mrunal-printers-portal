@@ -156,7 +156,7 @@ export default function OrderList() {
       const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Invoice_MP-INV-${String(order.order_number).padStart(4, '0')}.pdf`;
+      a.download = `Invoice_Order-${order.order_number}.pdf`;
       a.click();
       window.URL.revokeObjectURL(url);
     } catch {

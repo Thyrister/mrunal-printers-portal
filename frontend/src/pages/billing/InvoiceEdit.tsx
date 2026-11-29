@@ -1,17 +1,40 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Card, Typography, Form, Input, InputNumber, Button, Space, Divider, Row, Col, message, Spin, Radio, Tag,
+  Alert, Card, Typography, Form, Input, InputNumber, Button, Space, Divider, Row, Col, message, Spin, Radio, Tag, Popconfirm,
 } from 'antd';
-import { PlusOutlined, DeleteOutlined, FilePdfOutlined, ArrowLeftOutlined } from '@ant-design/icons';
-import { billingApi, type InvoicePrefill, type InvoiceItem } from '../../api/billing';
+import { PlusOutlined, DeleteOutlined, FilePdfOutlined, ArrowLeftOutlined, CheckCircleOutlined } from '@ant-design/icons';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  billingApi, type CustomInvoiceRequest, type InvoicePrefill, type InvoiceItem, type IssuedInvoice,
+} from '../../api/billing';
+import { useAuth } from '../../context/AuthContext';
+
+const lineAmount = (it?: Partial<InvoiceItem>) => Math.round((it?.qty || 0) * (it?.rate || 0) * 100) / 100;
+
+const openPdf = (blob: Blob) => {
+  const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+  window.open(url, '_blank');
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const errorDetail = (e: any, fallback: string) => {
+  const detail = e?.response?.data?.detail;
+  return typeof detail === 'string' ? detail : fallback;
+};
 
 export default function InvoiceEdit() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const canIssue = ['super_admin', 'admin', 'manager'].includes(user?.role ?? '');
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [issuing, setIssuing] = useState(false);
+  const [issued, setIssued] = useState<IssuedInvoice | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   // With GST: GST rows, GSTINs and bank details on the bill. Without GST: none of them.
   const [withGst, setWithGst] = useState(true);
   const [offerBoth, setOfferBoth] = useState(false);
@@ -22,6 +45,7 @@ export default function InvoiceEdit() {
     billingApi.getInvoicePrefill(Number(id), requestedGst).then((data: InvoicePrefill) => {
       setWithGst(data.with_gst);
       setOfferBoth(data.billing_options.length > 1);
+      setIssued(data.invoice);
       form.setFieldsValue({
         seller_name: data.seller.name,
         seller_address: data.seller.address,
@@ -30,6 +54,7 @@ export default function InvoiceEdit() {
         seller_state: data.seller.state,
         seller_state_code: data.seller.state_code,
         seller_email: data.seller.email,
+        seller_udyam: data.seller.udyam,
         buyer_name: data.buyer.name,
         buyer_address: data.buyer.address,
         buyer_phone: data.buyer.phone,
@@ -52,13 +77,11 @@ export default function InvoiceEdit() {
       message.error('Failed to load invoice data');
       setLoading(false);
     });
-  }, [id, form, requestedGst]);
+  }, [id, form, requestedGst, reloadKey]);
 
-  const handleGenerate = async (values: Record<string, unknown>) => {
-    setGenerating(true);
-    try {
-      const items = values.items as InvoiceItem[];
-      const payload = {
+  const buildPayload = (values: Record<string, unknown>): CustomInvoiceRequest => {
+    const items = values.items as InvoiceItem[];
+    return {
         seller: {
           name: values.seller_name as string,
           address: values.seller_address as string,
@@ -67,6 +90,7 @@ export default function InvoiceEdit() {
           state: values.seller_state as string,
           state_code: values.seller_state_code as string,
           email: values.seller_email as string,
+          udyam: values.seller_udyam as string || '',
         },
         buyer: {
           name: values.buyer_name as string,
@@ -89,11 +113,15 @@ export default function InvoiceEdit() {
         tax_rate: withGst ? (values.tax_rate as number || 0) : 0,
         with_gst: withGst,
         notes: values.notes as string || '',
-      };
-      const blob = await billingApi.generateCustomPdf(payload);
-      const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
-      window.open(url, '_blank');
-      message.success('Invoice PDF generated');
+    };
+  };
+
+  const handlePreview = async (values: Record<string, unknown>) => {
+    setGenerating(true);
+    try {
+      openPdf(issued
+        ? await billingApi.downloadInvoicePdf(Number(id))
+        : await billingApi.previewPdf(buildPayload(values)));
     } catch {
       message.error('Failed to generate PDF');
     } finally {
@@ -101,12 +129,32 @@ export default function InvoiceEdit() {
     }
   };
 
+  const handleIssue = async () => {
+    let values: Record<string, unknown>;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
+    setIssuing(true);
+    try {
+      const invoice = await billingApi.issue(Number(id), buildPayload(values));
+      message.success(`Invoice ${invoice.invoice_number} issued`);
+      queryClient.invalidateQueries({ queryKey: ['billing-invoices'] });
+      setReloadKey((k) => k + 1);
+    } catch (e) {
+      message.error(errorDetail(e, 'Failed to issue invoice'));
+    } finally {
+      setIssuing(false);
+    }
+  };
+
   // Calculate live totals
   const items: InvoiceItem[] = Form.useWatch('items', form) || [];
   const watchedTaxRate: number = Form.useWatch('tax_rate', form) || 0;
   const taxRate = withGst ? watchedTaxRate : 0;
-  const subtotal = items.reduce((s, it) => s + (it?.qty || 0) * (it?.rate || 0), 0);
-  const taxAmt = subtotal * taxRate / 100;
+  const subtotal = items.reduce((s, it) => s + lineAmount(it), 0);
+  const taxAmt = Math.round(subtotal * taxRate) / 100;
   const grandTotal = subtotal + taxAmt;
 
   if (loading) {
@@ -121,10 +169,31 @@ export default function InvoiceEdit() {
     <div>
       <Space style={{ marginBottom: 16 }}>
         <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/billing')}>Back</Button>
-        <Typography.Title level={4} style={{ margin: 0 }}>Edit Invoice</Typography.Title>
+        <Typography.Title level={4} style={{ margin: 0 }}>
+          {issued ? `Invoice ${issued.invoice_number}` : 'Edit Invoice'}
+        </Typography.Title>
+        {issued && <Tag color="green">Issued</Tag>}
       </Space>
 
-      <Form form={form} layout="vertical" onFinish={handleGenerate}>
+      {issued ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={`Issued on ${issued.invoice_date.split('-').reverse().join('/')}. An issued invoice cannot be edited.`}
+          description="Changes to the order do not affect it. To correct it, an admin cancels it on the Billing page and a new invoice is issued."
+        />
+      ) : (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Not issued yet"
+          description="Previews are marked Proforma. Issuing gives the invoice its number and freezes it as shown here."
+        />
+      )}
+
+      <Form form={form} layout="vertical" onFinish={handlePreview} disabled={!!issued}>
         {/* Invoice Meta */}
         <Card title="Invoice Details" style={{ marginBottom: 16 }} size="small">
           <Row gutter={16} style={{ marginBottom: 12 }}>
@@ -132,6 +201,7 @@ export default function InvoiceEdit() {
               <Typography.Text strong style={{ marginRight: 12 }}>Billing</Typography.Text>
               {offerBoth ? (
                 <Radio.Group
+                  disabled={!!issued}
                   value={withGst ? 'with_gst' : 'without_gst'}
                   onChange={(e) => setRequestedGst(e.target.value === 'with_gst')}
                   options={[
@@ -150,8 +220,8 @@ export default function InvoiceEdit() {
           </Row>
           <Row gutter={16}>
             <Col xs={24} sm={8}>
-              <Form.Item name="invoice_number" label="Invoice Number" rules={[{ required: true }]}>
-                <Input />
+              <Form.Item name="invoice_number" label="Invoice Number">
+                <Input disabled placeholder="Assigned when issued" />
               </Form.Item>
             </Col>
             <Col xs={24} sm={8}>
@@ -219,6 +289,11 @@ export default function InvoiceEdit() {
             </Col>
             <Col xs={12} sm={4}>
               <Form.Item name="seller_state_code" label="State Code">
+                <Input />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item name="seller_udyam" label="UDYAM Registration">
                 <Input />
               </Form.Item>
             </Col>
@@ -296,7 +371,7 @@ export default function InvoiceEdit() {
                     )}
                     <Col style={{ width: 90 }}>
                       <Form.Item {...rest} name={[name, 'qty']} rules={[{ required: true, message: 'Qty' }]} style={{ marginBottom: 0 }}>
-                        <InputNumber min={1} placeholder="Qty" style={{ width: '100%' }} />
+                        <InputNumber min={0.01} placeholder="Qty" style={{ width: '100%' }} />
                       </Form.Item>
                     </Col>
                     <Col style={{ width: 120 }}>
@@ -352,13 +427,31 @@ export default function InvoiceEdit() {
           </Form.Item>
         </Card>
 
-        <Space>
-          <Button type="primary" htmlType="submit" icon={<FilePdfOutlined />} loading={generating} size="large">
-            Generate Invoice PDF
-          </Button>
-          <Button onClick={() => navigate('/billing')}>Cancel</Button>
-        </Space>
       </Form>
+      <Space>
+        <Button
+          type={issued ? 'primary' : 'default'}
+          icon={<FilePdfOutlined />}
+          loading={generating}
+          size="large"
+          onClick={() => (issued ? handlePreview({}) : form.submit())}
+        >
+          {issued ? 'Download PDF' : 'Preview PDF'}
+        </Button>
+        {!issued && canIssue && (
+          <Popconfirm
+            title="Issue this invoice?"
+            description="It gets the next invoice number and can no longer be edited."
+            okText="Issue"
+            onConfirm={handleIssue}
+          >
+            <Button type="primary" icon={<CheckCircleOutlined />} loading={issuing} size="large">
+              Issue invoice
+            </Button>
+          </Popconfirm>
+        )}
+        <Button size="large" onClick={() => navigate('/billing')}>Back to Billing</Button>
+      </Space>
     </div>
   );
 }

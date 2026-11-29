@@ -1,24 +1,45 @@
-from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, Query
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
-from typing import Optional
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_
+
+from app.api.deps import get_current_user, require_roles
+from app.core.errors import NotFound
 from app.database import get_db
-from app.models.order import Order, OrderStatus, OrderType
 from app.models.customer import Customer
-from app.api.deps import get_current_user
-from app.services.invoice_pdf import generate_invoice_pdf, generate_custom_invoice_pdf, sale_line_description, COMPANY
-from app.services.billing_qty import billed_amounts, invoice_with_gst
+from app.models.invoice import Invoice, InvoiceStatus
+from app.models.order import Order, OrderType
 from app.models.user import User
+from app.schemas.invoice import CancelInvoiceRequest, InvoiceData, IssueInvoiceRequest
+from app.services import billing as billing_service
+from app.services.audit import Actor
+from app.services.billing_qty import billed_amounts, invoice_with_gst
+from app.services.invoice_pdf import generate_invoice_pdf
 
 router = APIRouter(prefix="/billing", tags=["Billing"])
+
+OFFICE_ROLES = ("super_admin", "admin", "manager")
+ADMIN_ROLES = ("super_admin", "admin")
+
+
+def _pdf(content: bytes, number: str) -> Response:
+    filename = "Invoice_" + number.replace("/", "-")
+    return Response(content=content, media_type="application/pdf",
+                    headers={"Content-Disposition": f"inline; filename={filename}.pdf"})
+
+
+async def _sale_order(db: AsyncSession, order_id: int) -> Order:
+    order = await db.get(Order, order_id)
+    if order is None or order.order_type != OrderType.SALE:
+        raise NotFound("Order not found")
+    return order
 
 
 @router.get("/invoices")
 async def search_invoices(
-    search: str = Query(None, description="Search by customer name, PO number, or order number"),
+    search: str = Query(None, description="Search by customer name, PO number, order or invoice number"),
     customer_id: int = Query(None),
     status: str = Query(None),
     date_from: str = Query(None),
@@ -28,119 +49,76 @@ async def search_invoices(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Search and list invoices (orders with sale type)."""
-    query = select(Order).where(Order.order_type == OrderType.SALE)
-    count_query = select(func.count(Order.id)).where(Order.order_type == OrderType.SALE)
-
+    """Sales orders with their issued invoice, if any."""
+    live = and_(Invoice.order_id == Order.id, Invoice.status == InvoiceStatus.ISSUED.value)
+    filters = [Order.order_type == OrderType.SALE]
     if status:
-        query = query.where(Order.status == status)
-        count_query = count_query.where(Order.status == status)
-
+        filters.append(Order.status == status)
     if customer_id:
-        query = query.where(Order.customer_id == customer_id)
-        count_query = count_query.where(Order.customer_id == customer_id)
-
+        filters.append(Order.customer_id == customer_id)
     if date_from:
-        dt_from = datetime.fromisoformat(date_from)
-        query = query.where(Order.order_date >= dt_from)
-        count_query = count_query.where(Order.order_date >= dt_from)
-
+        filters.append(Order.order_date >= datetime.fromisoformat(date_from))
     if date_to:
-        dt_to = datetime.fromisoformat(date_to)
-        query = query.where(Order.order_date <= dt_to)
-        count_query = count_query.where(Order.order_date <= dt_to)
-
+        filters.append(Order.order_date <= datetime.fromisoformat(date_to))
     if search:
-        search_term = f"%{search}%"
-        # Sub-query for customer name search
-        customer_ids_q = select(Customer.id).where(Customer.name.ilike(search_term))
-        try:
-            order_num = int(search)
-            search_filter = or_(
-                Order.customer_id.in_(customer_ids_q),
-                Order.po_number.ilike(search_term),
-                Order.order_number == order_num,
-            )
-        except ValueError:
-            search_filter = or_(
-                Order.customer_id.in_(customer_ids_q),
-                Order.po_number.ilike(search_term),
-            )
-        query = query.where(search_filter)
-        count_query = count_query.where(search_filter)
+        term = f"%{search.strip()}%"
+        matches = [Customer.name.ilike(term), Order.po_number.ilike(term), Invoice.invoice_number.ilike(term)]
+        if search.strip().isdigit():
+            matches.append(Order.order_number == int(search.strip()))
+        filters.append(or_(*matches))
 
-    total = (await db.execute(count_query)).scalar() or 0
-
-    result = await db.execute(
-        query.order_by(Order.order_date.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+    base = (
+        select(Order, Customer.name, Invoice)
+        .outerjoin(Customer, Customer.id == Order.customer_id)
+        .outerjoin(Invoice, live)
+        .where(*filters)
     )
-    orders = result.scalars().all()
+    total = await db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    rows = (await db.execute(
+        base.order_by(Order.order_date.desc(), Order.id.desc()).offset((page - 1) * page_size).limit(page_size)
+    )).all()
 
-    # Build response with customer names
     items = []
-    for o in orders:
-        customer_name = None
-        if o.customer_id:
-            cust = (await db.execute(select(Customer).where(Customer.id == o.customer_id))).scalar_one_or_none()
-            customer_name = cust.name if cust else None
-        billed = await billed_amounts(db, o)
-        gst = invoice_with_gst(o)
-
+    for order, customer_name, invoice in rows:
+        billed = await billed_amounts(db, order)
+        gst = invoice.with_gst if invoice else invoice_with_gst(order)
         items.append({
-            "id": o.id,
-            "order_number": o.order_number,
-            "invoice_number": f"MP-INV-{o.order_number:04d}",
-            "customer_id": o.customer_id,
-            "customer_name": customer_name,
-            "order_date": o.order_date.isoformat() if o.order_date else None,
-            "received_date": o.received_date.isoformat() if o.received_date else None,
-            "deliver_by_date": o.deliver_by_date.isoformat() if o.deliver_by_date else None,
-            "po_number": o.po_number,
+            "id": order.id,
+            "order_number": order.order_number,
+            "invoice_id": invoice.id if invoice else None,
+            "invoice_number": invoice.invoice_number if invoice else None,
+            "invoice_date": invoice.invoice_date.isoformat() if invoice else None,
+            "customer_id": order.customer_id,
+            "customer_name": customer_name or order.party_name,
+            "order_date": order.order_date.isoformat() if order.order_date else None,
+            "received_date": order.received_date.isoformat() if order.received_date else None,
+            "deliver_by_date": order.deliver_by_date.isoformat() if order.deliver_by_date else None,
+            "po_number": order.po_number,
             "ordered_qty": billed.ordered_qty,
             "billed_qty": billed.qty,
             "billed_from_ready_sheet": billed.from_ready_sheet,
-            "subtotal": billed.subtotal,
             "with_gst": gst,
-            "billing_options": list(o.billing_options or []),
-            "tax_rate": float(o.tax_rate) if gst else 0.0,
-            "tax_amount": billed.tax_amount,
-            "total": billed.total,
-            "status": o.status,
-            "notes": o.notes,
+            "billing_options": list(order.billing_options or []),
+            "subtotal": float(invoice.subtotal) if invoice else billed.subtotal,
+            "tax_rate": float(invoice.tax_rate) if invoice else (float(order.tax_rate) if gst else 0.0),
+            "tax_amount": float(invoice.tax_amount) if invoice else billed.tax_amount,
+            "total": float(invoice.total) if invoice else billed.total,
+            "status": order.status,
+            "notes": order.notes,
         })
-
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 
 @router.get("/invoices/{order_id}/pdf")
 async def download_invoice_pdf(
     order_id: int,
-    with_gst: bool | None = Query(None, description="Force the With GST / Without GST version of the bill"),
+    with_gst: bool | None = Query(None, description="Version of a not-yet-issued bill: With GST / Without GST"),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Generate and download invoice PDF for an order."""
-    from fastapi import HTTPException
-
-    result = await db.execute(select(Order).where(Order.id == order_id))
-    order = result.scalar_one_or_none()
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
-
-    customer = None
-    if order.customer_id:
-        cust_result = await db.execute(select(Customer).where(Customer.id == order.customer_id))
-        customer = cust_result.scalar_one_or_none()
-
-    gst = invoice_with_gst(order, with_gst)
-    pdf_bytes = generate_invoice_pdf(order, customer, await billed_amounts(db, order, gst), with_gst=gst)
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f"inline; filename=Invoice_MP-INV-{order.order_number:04d}.pdf"},
-    )
+    """The issued invoice, or a proforma preview when none is issued."""
+    order = await _sale_order(db, order_id)
+    return _pdf(*await billing_service.order_invoice_pdf(db, order, with_gst))
 
 
 @router.get("/invoices/{order_id}/prefill")
@@ -150,107 +128,73 @@ async def get_invoice_prefill(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Get prefilled invoice data for editing before PDF generation."""
-    from fastapi import HTTPException
-
-    result = await db.execute(select(Order).where(Order.id == order_id))
-    order = result.scalar_one_or_none()
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found")
-
-    customer = None
-    if order.customer_id:
-        cust_result = await db.execute(select(Customer).where(Customer.id == order.customer_id))
-        customer = cust_result.scalar_one_or_none()
-
-    # Build items list
-    line_items = []
-    if order.qty and order.rate:
-        description = "\n".join(sale_line_description(order))
-        billed = await billed_amounts(db, order, with_gst)
-        line_items.append({
-            "description": description,
-            "hsn": "4901",
-            "qty": int(billed.qty),
-            "rate": float(order.rate),
-        })
-    for item in order.items:
-        line_items.append({
-            "description": item.product_name + (f" — {item.description}" if item.description else ""),
-            "hsn": "4901",
-            "qty": item.quantity,
-            "rate": float(item.unit_price),
-        })
-
-    buyer_addr_parts = []
-    if customer:
-        for f in ["address", "city", "state", "zip_code"]:
-            v = getattr(customer, f, None)
-            if v:
-                buyer_addr_parts.append(v)
-
-    gst = invoice_with_gst(order, with_gst)
-    return {
-        "with_gst": gst,
-        "billing_options": list(order.billing_options or []),
-        "seller": {
-            "name": COMPANY["name"],
-            "address": COMPANY["address"],
-            "phone": COMPANY["phone"],
-            "gstin": COMPANY["gstin"],
-            "state": COMPANY["state"],
-            "state_code": COMPANY["state_code"],
-            "email": COMPANY["email"],
-        },
-        "buyer": {
-            "name": customer.name if customer else "",
-            "address": ", ".join(buyer_addr_parts) if buyer_addr_parts else "",
-            "phone": getattr(customer, "phone", "") or "" if customer else "",
-            "email": getattr(customer, "email", "") or "" if customer else "",
-            "gstin": getattr(customer, "gst_number", "") or "" if customer else "",
-            "state": getattr(customer, "state", "") or "" if customer else "",
-            "state_code": "27" if customer and (customer.state or "").lower().startswith("maharashtra") else "",
-        },
-        "meta": {
-            "invoice_number": f"MP-INV-{order.order_number:04d}",
-            "invoice_date": order.order_date.strftime("%d/%m/%Y") if order.order_date else "",
-            "po_number": order.po_number or "",
-            "received_date": order.received_date.strftime("%d/%m/%Y") if order.received_date else "",
-            "deliver_by_date": order.deliver_by_date.strftime("%d/%m/%Y") if order.deliver_by_date else "",
-            "order_number": str(order.order_number),
-        },
-        "items": line_items,
-        "tax_rate": float(order.tax_rate) if (order.tax_rate and gst) else 0,
-        "notes": order.notes or "",
-    }
+    """Editor data: the frozen copy once issued, otherwise a draft from the order."""
+    order = await _sale_order(db, order_id)
+    invoice = await billing_service.issued_invoice(db, order.id)
+    if invoice is not None:
+        return {**billing_service.invoice_document(invoice), "billing_options": list(order.billing_options or []),
+                "invoice": billing_service.invoice_out(invoice)}
+    return {**await billing_service.draft_from_order(db, order, with_gst), "invoice": None}
 
 
-class InvoiceItem(BaseModel):
-    description: str
-    hsn: str = "4901"
-    qty: int
-    rate: float
+@router.post("/invoices/{order_id}/issue", status_code=201)
+async def issue_invoice(
+    order_id: int,
+    data: IssueInvoiceRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles(*OFFICE_ROLES)),
+):
+    """Number and freeze the invoice. Later order edits do not change it."""
+    invoice = await billing_service.issue_invoice(
+        db, Actor.from_request(user, request), order_id, data.data, data.with_gst,
+    )
+    await db.commit()
+    return billing_service.invoice_out(invoice)
 
-class CustomInvoiceRequest(BaseModel):
-    seller: dict
-    buyer: dict
-    meta: dict
-    items: list[InvoiceItem]
-    tax_rate: float = 0
-    with_gst: bool = True
-    notes: Optional[str] = ""
+
+@router.get("/issued")
+async def list_issued_invoices(
+    order_id: int = Query(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Every invoice issued (including cancelled ones) for an order."""
+    stmt = select(Invoice).order_by(Invoice.created_at.desc())
+    if order_id:
+        stmt = stmt.where(Invoice.order_id == order_id)
+    return [billing_service.invoice_out(i) for i in (await db.scalars(stmt.limit(200))).all()]
+
+
+@router.get("/issued/{invoice_id}/pdf")
+async def issued_invoice_pdf(
+    invoice_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    invoice = await billing_service.get_invoice(db, invoice_id)
+    return _pdf(generate_invoice_pdf(billing_service.invoice_document(invoice)), invoice.invoice_number)
+
+
+@router.post("/issued/{invoice_id}/cancel")
+async def cancel_invoice(
+    invoice_id: int,
+    data: CancelInvoiceRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles(*ADMIN_ROLES)),
+):
+    """Cancel an issued invoice. Its number stays used; re-issuing gives a new one."""
+    invoice = await billing_service.cancel_invoice(db, Actor.from_request(user, request), invoice_id, data.reason)
+    await db.commit()
+    return billing_service.invoice_out(invoice)
 
 
 @router.post("/invoices/generate-pdf")
-async def generate_custom_pdf(
-    data: CustomInvoiceRequest,
+async def preview_invoice_pdf(
+    data: InvoiceData,
     user: User = Depends(get_current_user),
 ):
-    """Generate invoice PDF from user-edited data."""
-    pdf_bytes = generate_custom_invoice_pdf(data.model_dump())
-    inv_no = data.meta.get("invoice_number", "Invoice")
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f"inline; filename={inv_no}.pdf"},
-    )
+    """Preview the editor's invoice. Nothing is saved, so it is always marked proforma."""
+    doc = {**data.model_dump(), "proforma": True}
+    return _pdf(generate_invoice_pdf(doc), "Proforma-" + (doc["meta"].get("order_number") or "draft"))

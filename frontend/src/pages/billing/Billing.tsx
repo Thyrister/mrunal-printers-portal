@@ -1,11 +1,24 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Table, Card, Typography, Input, Select, DatePicker, Button, Space, Tag, message, Row, Col, Tooltip } from 'antd';
-import { SearchOutlined, FilePdfOutlined, ShareAltOutlined, DownloadOutlined, EditOutlined } from '@ant-design/icons';
-import { useQuery } from '@tanstack/react-query';
+import { Table, Card, Typography, Input, Select, DatePicker, Button, Space, Tag, message, Row, Col, Tooltip, Modal, Popconfirm } from 'antd';
+import {
+  SearchOutlined, FilePdfOutlined, ShareAltOutlined, DownloadOutlined, EditOutlined, CheckCircleOutlined, StopOutlined,
+} from '@ant-design/icons';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { billingApi, type Invoice } from '../../api/billing';
 import { customersApi } from '../../api/customers';
+import { useAuth } from '../../context/AuthContext';
 import dayjs from 'dayjs';
+
+const INVOICEABLE = ['confirmed', 'completed'];
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const errorDetail = (e: any, fallback: string) => {
+  const detail = e?.response?.data?.detail;
+  return typeof detail === 'string' ? detail : fallback;
+};
+
+const fileName = (inv: Invoice) => (inv.invoice_number ?? `Proforma-${inv.order_number}`).replace(/\//g, '-');
 
 const statusColors: Record<string, string> = {
   draft: 'default',
@@ -16,6 +29,10 @@ const statusColors: Record<string, string> = {
 
 export default function Billing() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'super_admin' || user?.role === 'admin';
+  const canIssue = isAdmin || user?.role === 'manager';
   const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
@@ -51,13 +68,53 @@ export default function Billing() {
       }),
   });
 
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['billing-invoices'] });
+
+  const issueMutation = useMutation({
+    mutationFn: (inv: Invoice) => billingApi.issue(inv.id),
+    onSuccess: (issued) => { message.success(`Invoice ${issued.invoice_number} issued`); refresh(); },
+    onError: (e) => { message.error(errorDetail(e, 'Failed to issue invoice')); refresh(); },
+  });
+
+  const cancelInvoice = (inv: Invoice) => {
+    let reason = '';
+    Modal.confirm({
+      title: `Cancel invoice ${inv.invoice_number}?`,
+      content: (
+        <Space direction="vertical" style={{ width: '100%' }}>
+          <Typography.Text type="secondary">
+            The number stays used. Issuing again gives the order a new invoice number.
+          </Typography.Text>
+          <Input.TextArea rows={2} placeholder="Reason (required)" onChange={(e) => { reason = e.target.value; }} />
+        </Space>
+      ),
+      okText: 'Cancel invoice',
+      okButtonProps: { danger: true },
+      cancelText: 'Keep',
+      onOk: async () => {
+        if (reason.trim().length < 3) {
+          message.error('Enter a reason');
+          throw new Error('reason required');
+        }
+        try {
+          await billingApi.cancel(inv.invoice_id!, reason.trim());
+          message.success(`Invoice ${inv.invoice_number} cancelled`);
+          refresh();
+        } catch (e) {
+          message.error(errorDetail(e, 'Failed to cancel invoice'));
+          throw e;
+        }
+      },
+    });
+  };
+
   const handleDownload = async (invoice: Invoice) => {
     try {
       const blob = await billingApi.downloadInvoicePdf(invoice.id);
       const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${invoice.invoice_number}.pdf`;
+      a.download = `${fileName(invoice)}.pdf`;
       a.click();
       window.URL.revokeObjectURL(url);
     } catch {
@@ -78,17 +135,18 @@ export default function Billing() {
   const handleShare = async (invoice: Invoice) => {
     try {
       const blob = await billingApi.downloadInvoicePdf(invoice.id);
-      const file = new File([blob], `${invoice.invoice_number}.pdf`, { type: 'application/pdf' });
+      const file = new File([blob], `${fileName(invoice)}.pdf`, { type: 'application/pdf' });
+      const label = invoice.invoice_number ?? `Proforma for Order #${invoice.order_number}`;
       if (navigator.share && navigator.canShare({ files: [file] })) {
         await navigator.share({
-          title: `Invoice ${invoice.invoice_number}`,
+          title: `Invoice ${label}`,
           text: `Invoice for ${invoice.customer_name || 'Customer'} - ₹${invoice.total.toLocaleString('en-IN')}`,
           files: [file],
         });
       } else {
         // Fallback: copy a shareable text to clipboard
         await navigator.clipboard.writeText(
-          `Invoice: ${invoice.invoice_number}\nCustomer: ${invoice.customer_name}\nAmount: ₹${invoice.total.toLocaleString('en-IN')}\nDate: ${invoice.order_date ? dayjs(invoice.order_date).format('DD MMM YYYY') : '—'}`
+          `Invoice: ${label}\nCustomer: ${invoice.customer_name}\nAmount: ₹${invoice.total.toLocaleString('en-IN')}\nDate: ${invoice.order_date ? dayjs(invoice.order_date).format('DD MMM YYYY') : '—'}`
         );
         message.success('Invoice details copied to clipboard');
       }
@@ -101,8 +159,17 @@ export default function Billing() {
     {
       title: 'Invoice #',
       dataIndex: 'invoice_number',
-      width: 140,
-      render: (v: string) => <Typography.Text strong>{v}</Typography.Text>,
+      width: 160,
+      render: (v: string | null, r: Invoice) => v ? (
+        <Tooltip title={r.invoice_date ? `Issued ${dayjs(r.invoice_date).format('DD MMM YYYY')}` : undefined}>
+          <Typography.Text strong>{v}</Typography.Text>
+        </Tooltip>
+      ) : (
+        <Space size={4} direction="vertical">
+          <Tag style={{ marginInlineEnd: 0 }}>Not issued</Tag>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>Order #{r.order_number}</Typography.Text>
+        </Space>
+      ),
     },
     {
       title: 'Customer',
@@ -176,17 +243,33 @@ export default function Billing() {
     {
       title: 'Actions',
       key: 'actions',
-      width: 180,
+      width: 280,
       render: (_: unknown, r: Invoice) => (
-        <Space size="small">
-          <Button size="small" icon={<EditOutlined />} onClick={() => navigate(`/billing/${r.id}/edit`)} title="Edit Invoice">
-            Edit
+        <Space size="small" wrap>
+          {!r.invoice_id && canIssue && INVOICEABLE.includes(r.status) && (
+            <Popconfirm
+              title="Issue this invoice?"
+              description="It gets the next invoice number and is frozen as shown."
+              okText="Issue"
+              onConfirm={() => issueMutation.mutate(r)}
+            >
+              <Button size="small" type="primary" icon={<CheckCircleOutlined />} loading={issueMutation.isPending && issueMutation.variables?.id === r.id}>
+                Issue
+              </Button>
+            </Popconfirm>
+          )}
+          <Button size="small" icon={<EditOutlined />} onClick={() => navigate(`/billing/${r.id}/edit`)}
+            title={r.invoice_id ? 'Open issued invoice' : 'Edit before issuing'}>
+            {r.invoice_id ? 'Open' : 'Edit'}
           </Button>
           <Button size="small" icon={<FilePdfOutlined />} onClick={() => handleView(r)} title="View PDF">
             View
           </Button>
           <Button size="small" icon={<DownloadOutlined />} onClick={() => handleDownload(r)} title="Download PDF" />
           <Button size="small" icon={<ShareAltOutlined />} onClick={() => handleShare(r)} title="Share" />
+          {r.invoice_id && isAdmin && (
+            <Button size="small" danger icon={<StopOutlined />} onClick={() => cancelInvoice(r)} title="Cancel invoice" />
+          )}
         </Space>
       ),
     },
@@ -201,7 +284,7 @@ export default function Billing() {
           <Col xs={24} sm={8}>
             <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>Search</Typography.Text>
             <Input
-              placeholder="Customer name, PO #, or Order #"
+              placeholder="Customer, PO #, Order # or Invoice #"
               prefix={<SearchOutlined />}
               allowClear
               value={search}
@@ -258,7 +341,7 @@ export default function Billing() {
           columns={columns}
           rowKey="id"
           loading={isLoading}
-          scroll={{ x: 1200 }}
+          scroll={{ x: 1350 }}
           pagination={{
             current: page,
             total: data?.total || 0,

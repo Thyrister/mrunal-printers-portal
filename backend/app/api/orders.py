@@ -8,14 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_roles
 from app.core.errors import DomainError, NotFound
 from app.database import get_db
-from app.models.customer import Customer
 from app.models.order import Order, OrderType
 from app.models.user import User
 from app.schemas.order import OrderCreate, OrderUpdate, PurchasePaymentCreate
+from app.services import billing as billing_service
 from app.services import orders as order_service
 from app.services.audit import Actor
-from app.services.billing_qty import billed_amounts, invoice_with_gst
-from app.services.invoice_pdf import generate_invoice_pdf
 from app.services.orders import order_out
 from app.services.purchase_order_pdf import generate_purchase_order_pdf, purchase_order_email
 
@@ -144,15 +142,13 @@ async def download_invoice(
     user: User = Depends(get_current_user),
 ):
     order = await _get_order(db, order_id)
-    customer = None
-    if order.customer_id:
-        customer = (await db.execute(select(Customer).where(Customer.id == order.customer_id))).scalar_one_or_none()
-    gst = invoice_with_gst(order, with_gst)
-    pdf_bytes = generate_invoice_pdf(order, customer, await billed_amounts(db, order, gst), with_gst=gst)
+    if order.order_type != OrderType.SALE:
+        raise DomainError("Invoices are for sales orders only")
+    content, number = await billing_service.order_invoice_pdf(db, order, with_gst)
     return Response(
-        content=pdf_bytes,
+        content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"inline; filename=Invoice_MP-INV-{order.order_number:04d}.pdf"},
+        headers={"Content-Disposition": f"inline; filename=Invoice_{number.replace('/', '-')}.pdf"},
     )
 
 

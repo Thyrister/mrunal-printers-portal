@@ -18,6 +18,7 @@ from app.domain.pricing import apply_purchase_totals, apply_sale_totals, coating
 from app.domain.production import recompute_production_chain
 from app.models.customer import Customer
 from app.models.inventory import InventoryItem, StockMovementKind
+from app.models.invoice import Invoice, InvoiceStatus
 from app.models.order import (
     JobStatus,
     Order,
@@ -405,6 +406,10 @@ async def cancel_order(db: AsyncSession, actor: Actor, order_id: int) -> Order:
         raise DomainError(f"A {order.status} order cannot be cancelled")
     if order.payments:
         raise DomainError("Payments are recorded on this purchase order, so it cannot be cancelled")
+    live_invoice = await db.scalar(select(Invoice.invoice_number).where(
+        Invoice.order_id == order.id, Invoice.status == InvoiceStatus.ISSUED.value))
+    if live_invoice:
+        raise DomainError(f"Invoice {live_invoice} is issued for this order. Cancel the invoice first")
 
     if order.status == OrderStatus.CONFIRMED:
         for item in order.items:
