@@ -1,0 +1,186 @@
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from app.database import get_db
+from app.models.user import User
+from app.schemas.user import LoginRequest, Token, UserOut, UserCreate
+from app.services.auth import verify_password, hash_password, create_access_token, create_refresh_token, decode_token
+from app.services.audit import log_audit
+from app.api.deps import get_current_user, require_roles
+
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+limiter = Limiter(key_func=get_remote_address)
+
+
+@router.post("/login", response_model=Token)
+@limiter.limit("30/minute")
+async def login(request: Request, data: LoginRequest, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(User).where(User.email == data.email))
+    user = result.scalar_one_or_none()
+    if not user or not verify_password(data.password, user.hashed_password):
+        # Log failed attempt (best effort) — always record the entered email
+        # so admins can see WHO attempted, rather than "Anonymous".
+        try:
+            await log_audit(
+                db, "auth", user.id if user else 0, "LOGIN_FAILED",
+                user=user if user else None,
+                user_id=user.id if user else None,
+                user_email=data.email,
+                request=request,
+                entity_name=data.email,
+                description=f"Failed login attempt for {data.email}",
+            )
+            await db.commit()
+        except Exception:
+            await db.rollback()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+    if not user.is_active:
+        # Record the attempt on a deactivated account.
+        try:
+            await log_audit(
+                db, "auth", user.id, "LOGIN_FAILED",
+                user=user, request=request,
+                entity_name=user.email,
+                description=f"Login blocked — account deactivated: {user.email}",
+            )
+            await db.commit()
+        except Exception:
+            await db.rollback()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account has been deactivated. Please contact your administrator.")
+    await log_audit(
+        db, "auth", user.id, "LOGIN",
+        user=user, request=request,
+        entity_name=user.email,
+        description=f"User {user.email} logged in",
+    )
+    await db.commit()
+    return Token(
+        access_token=create_access_token(user.id),
+        refresh_token=create_refresh_token(user.id),
+    )
+
+
+@router.post("/logout")
+async def logout(request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    await log_audit(
+        db, "auth", user.id, "LOGOUT",
+        user=user, request=request,
+        entity_name=user.email,
+        description=f"User {user.email} logged out",
+    )
+    await db.commit()
+    return {"detail": "Logged out"}
+
+
+@router.post("/refresh", response_model=Token)
+@limiter.limit("10/minute")
+async def refresh_token(request: Request, refresh_token: str, db: AsyncSession = Depends(get_db)):
+    payload = decode_token(refresh_token)
+    if not payload or payload.get("type") != "refresh":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+    user_id = int(payload.get("sub"))
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return Token(
+        access_token=create_access_token(user.id),
+        refresh_token=create_refresh_token(user.id),
+    )
+
+
+@router.get("/me", response_model=UserOut)
+async def get_me(user: User = Depends(get_current_user)):
+    return user
+
+
+@router.post("/users", response_model=UserOut)
+async def create_user(
+    data: UserCreate,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_roles("super_admin", "admin")),
+):
+    if data.role == "super_admin":
+        raise HTTPException(status_code=403, detail="Cannot create a super_admin user")
+    existing = await db.execute(select(User).where(User.email == data.email))
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=400, detail="Email already registered")
+    user = User(
+        email=data.email,
+        hashed_password=hash_password(data.password),
+        full_name=data.full_name,
+        role=data.role,
+    )
+    db.add(user)
+    await db.flush()
+    from fastapi import Request as _Req  # local import to avoid shadowing
+    await log_audit(
+        db, "users", user.id, "CREATE",
+        user=admin,
+        entity_name=user.email,
+        new_values={"email": user.email, "full_name": user.full_name, "role": user.role},
+        description=f"Created user {user.email} ({user.role})",
+    )
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+@router.get("/users", response_model=list[UserOut])
+async def list_users(db: AsyncSession = Depends(get_db), user: User = Depends(require_roles("super_admin", "admin"))):
+    result = await db.execute(select(User).order_by(User.id))
+    return result.scalars().all()
+
+
+@router.delete("/users/{user_id}")
+async def delete_user(
+    user_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_roles("super_admin", "admin")),
+):
+    result = await db.execute(select(User).where(User.id == user_id))
+    target = result.scalar_one_or_none()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.role == "super_admin":
+        raise HTTPException(status_code=403, detail="Super Admin cannot be deleted")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="Cannot delete yourself")
+    await log_audit(
+        db, "users", target.id, "DELETE",
+        user=admin,
+        entity_name=target.email,
+        old_values={"email": target.email, "full_name": target.full_name, "role": target.role},
+        description=f"Deleted user {target.email}",
+    )
+    await db.delete(target)
+    await db.commit()
+    return {"detail": "User deleted"}
+
+
+@router.post("/change-password")
+async def change_password(
+    data: dict,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    current_password = data.get("current_password", "")
+    new_password = data.get("new_password", "")
+    if not current_password or not new_password:
+        raise HTTPException(status_code=400, detail="Both current and new password are required")
+    if len(new_password) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    if not verify_password(current_password, user.hashed_password):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    user.hashed_password = hash_password(new_password)
+    await log_audit(
+        db, "users", user.id, "UPDATE",
+        user=user, request=request,
+        entity_name=user.email,
+        description="Changed own password",
+    )
+    await db.commit()
+    return {"detail": "Password changed successfully"}
