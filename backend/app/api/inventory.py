@@ -1,88 +1,22 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, case
+
+from app.api.deps import get_current_user
 from app.database import get_db
-from app.models.inventory import InventoryItem, MaterialPurchase, JobMaterialAllocation
-from app.models.order import Order
-from app.models.settings import StockAdjustment
-from app.schemas.material import MaterialOut, MaterialCreate, MaterialPurchaseCreate, MaterialPurchaseOut, MaterialAdjust, MaterialDetailOut
-from app.api.deps import get_current_user, require_roles
-from app.services import stock
-from app.services.audit import log_audit
+from app.models.inventory import InventoryItem, MaterialPurchase
 from app.models.user import User
+from app.schemas.material import MaterialAdjust, MaterialCreate, MaterialOut, MaterialPurchaseCreate, MaterialPurchaseOut
+from app.services import inventory as inventory_service
+from app.services.audit import Actor
 
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
 
 
 def _mat_out(m: InventoryItem) -> dict:
     data = MaterialOut.model_validate(m).model_dump()
-    data["is_low_stock"] = float(m.current_stock) <= float(m.low_stock_threshold) if m.low_stock_threshold else False
+    data["is_low_stock"] = inventory_service.is_low_stock(m)
     return data
-
-
-@router.get("", response_model=list[dict])
-async def list_materials(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    result = await db.execute(select(InventoryItem).order_by(InventoryItem.name))
-    return [_mat_out(m) for m in result.scalars().all()]
-
-
-@router.post("", status_code=201)
-async def create_material(data: MaterialCreate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    existing = await db.execute(select(InventoryItem).where(InventoryItem.name == data.name))
-    if existing.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail=f"Material '{data.name}' already exists")
-    mat = InventoryItem(**data.model_dump())
-    db.add(mat)
-    await db.flush()
-    await log_audit(db, "inventory_items", mat.id, "CREATE", user=user, request=request, entity_name=mat.name, new_values=data.model_dump(), description=f"Created inventory item '{mat.name}'")
-    await db.commit()
-    await db.refresh(mat)
-    return _mat_out(mat)
-
-
-@router.get("/distribution")
-async def material_distribution(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    """Return per-material breakdown: available, assigned (active jobs), used (completed jobs)."""
-    materials = await db.execute(select(InventoryItem).order_by(InventoryItem.name))
-    result = []
-    for m in materials.scalars().all():
-        # Assigned = allocated to jobs that are created or in_production
-        assigned_q = await db.execute(
-            select(func.coalesce(func.sum(JobMaterialAllocation.quantity_assigned), 0)).where(
-                JobMaterialAllocation.material_id == m.id,
-                JobMaterialAllocation.order_id == Order.id,
-                Order.job_status.in_(["created", "in_production"]),
-            )
-        )
-        assigned = float(assigned_q.scalar() or 0)
-
-        # Used = sum of quantity_used across all allocations
-        used_q = await db.execute(
-            select(func.coalesce(func.sum(JobMaterialAllocation.quantity_used), 0)).where(
-                JobMaterialAllocation.material_id == m.id,
-            )
-        )
-        used = float(used_q.scalar() or 0)
-
-        result.append({
-            "id": m.id,
-            "name": m.name,
-            "unit": m.unit,
-            "current_stock": float(m.current_stock),
-            "assigned": round(assigned, 2),
-            "used": round(used, 2),
-            "total_consumed": float(m.total_consumed),
-            "low_stock_threshold": float(m.low_stock_threshold),
-            "is_low_stock": float(m.current_stock) <= float(m.low_stock_threshold) if m.low_stock_threshold else False,
-        })
-    return result
-
-
-@router.get("/overview")
-async def materials_overview(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    result = await db.execute(select(InventoryItem).order_by(InventoryItem.name))
-    materials = result.scalars().all()
-    return [_mat_out(m) for m in materials]
 
 
 def _purchase_out(p: MaterialPurchase) -> dict:
@@ -92,39 +26,61 @@ def _purchase_out(p: MaterialPurchase) -> dict:
     return d
 
 
+async def _list(db: AsyncSession) -> list[dict]:
+    result = await db.execute(select(InventoryItem).order_by(InventoryItem.name))
+    return [_mat_out(m) for m in result.scalars().all()]
+
+
+@router.get("", response_model=list[dict])
+async def list_materials(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    return await _list(db)
+
+
+@router.post("", status_code=201)
+async def create_material(data: MaterialCreate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    item = await inventory_service.create_item(db, Actor.from_request(user, request), data)
+    await db.commit()
+    await db.refresh(item)
+    return _mat_out(item)
+
+
+@router.get("/distribution")
+async def material_distribution(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    return await inventory_service.distribution(db)
+
+
+@router.get("/overview")
+async def materials_overview(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    return await _list(db)
+
+
 @router.get("/{material_id}")
 async def get_material(material_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    result = await db.execute(select(InventoryItem).where(InventoryItem.id == material_id))
-    material = result.scalar_one_or_none()
-    if not material:
-        raise HTTPException(status_code=404, detail="Material not found")
-
+    item = await inventory_service.get_item(db, material_id)
     purchases = await db.execute(
-        select(MaterialPurchase).where(MaterialPurchase.material_id == material_id).order_by(MaterialPurchase.purchase_date.desc())
+        select(MaterialPurchase).where(MaterialPurchase.material_id == material_id)
+        .order_by(MaterialPurchase.purchase_date.desc())
     )
-    data = _mat_out(material)
+    data = _mat_out(item)
     data["purchases"] = [_purchase_out(p) for p in purchases.scalars().all()]
     return data
 
 
+@router.get("/{material_id}/movements")
+async def list_movements(
+    material_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    total, items = await inventory_service.movements(db, material_id, limit=page_size, offset=(page - 1) * page_size)
+    return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
 @router.post("/{material_id}/purchase", status_code=201)
 async def record_purchase(material_id: int, data: MaterialPurchaseCreate, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    result = await db.execute(select(InventoryItem).where(InventoryItem.id == material_id))
-    material = result.scalar_one_or_none()
-    if not material:
-        raise HTTPException(status_code=404, detail="Material not found")
-
-    dump = data.model_dump(exclude={"unit_cost", "total_cost"})
-    dump["unit_price"] = data.unit_cost
-    purchase = MaterialPurchase(
-        material_id=material_id,
-        created_by=user.id,
-        **dump,
-    )
-    db.add(purchase)
-    await stock.move_stock(db, material_id, data.quantity)
-    await db.flush()
-    await log_audit(db, "material_purchases", purchase.id, "CREATE", user=user, request=request, entity_name=f"{material.name} purchase", new_values=data.model_dump(mode="json"), description=f"Recorded purchase of {data.quantity} {material.unit} of '{material.name}'")
+    purchase = await inventory_service.record_purchase(db, Actor.from_request(user, request), material_id, data)
     await db.commit()
     await db.refresh(purchase)
     return _purchase_out(purchase)
@@ -132,35 +88,6 @@ async def record_purchase(material_id: int, data: MaterialPurchaseCreate, reques
 
 @router.post("/{material_id}/adjust")
 async def adjust_stock(material_id: int, data: MaterialAdjust, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    result = await db.execute(select(InventoryItem).where(InventoryItem.id == material_id))
-    material = result.scalar_one_or_none()
-    if not material:
-        raise HTTPException(status_code=404, detail="Material not found")
-
-    if data.adjustment_type not in ("+", "-"):
-        raise HTTPException(status_code=400, detail="adjustment_type must be '+' or '-'")
-    await stock.move_stock(db, material_id, data.quantity if data.adjustment_type == "+" else -data.quantity)
-
-    db.add(StockAdjustment(
-        material_id=material_id,
-        adjustment_type=data.adjustment_type,
-        quantity=data.quantity,
-        reason=data.reason,
-        created_by=user.id,
-    ))
-    await log_audit(db, "inventory_items", material.id, "UPDATE", user=user, request=request, entity_name=material.name, new_values={"adjustment": f"{data.adjustment_type}{data.quantity}", "reason": data.reason}, description=f"Adjusted stock of '{material.name}' by {data.adjustment_type}{data.quantity} {material.unit} ({data.reason or 'no reason'})")
+    item = await inventory_service.adjust_stock(db, Actor.from_request(user, request), material_id, data)
     await db.commit()
-    return _mat_out(material)
-
-
-# The same endpoints under the old /materials path, so existing links and
-# clients keep working. Hidden from the API docs.
-legacy_router = APIRouter(prefix="/materials", include_in_schema=False)
-for _route in router.routes:
-    legacy_router.add_api_route(
-        _route.path[len(router.prefix):] or "",
-        _route.endpoint,
-        methods=list(_route.methods),
-        status_code=_route.status_code,
-        response_model=_route.response_model,
-    )
+    return _mat_out(item)

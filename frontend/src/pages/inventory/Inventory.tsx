@@ -3,8 +3,20 @@ import { Card, Table, Button, Typography, Row, Col, Tag, Modal, Form, InputNumbe
 import { PlusOutlined, ExperimentOutlined, WarningOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { inventoryApi } from '../../api/inventory';
-import type { Material, MaterialPurchase, MaterialDistribution } from '../../types';
+import type { Material, MaterialPurchase, MaterialDistribution, StockMovementKind } from '../../types';
 import dayjs from 'dayjs';
+
+const MOVEMENT_LABELS: Record<StockMovementKind, string> = {
+  opening: 'Opening balance',
+  purchase: 'Purchase',
+  po_receipt: 'PO received',
+  po_reversal: 'PO reversed',
+  sale_issue: 'Sales order',
+  sale_return: 'Sales order cancelled',
+  job_issue: 'Issued to job',
+  job_return: 'Returned from job',
+  adjustment: 'Adjustment',
+};
 
 export default function Inventory() {
   const queryClient = useQueryClient();
@@ -32,6 +44,21 @@ export default function Inventory() {
     enabled: detailModal !== null,
   });
 
+  const [movementPage, setMovementPage] = useState(1);
+  const { data: movements, isFetching: movementsLoading } = useQuery({
+    queryKey: ['material-movements', detailModal, movementPage],
+    queryFn: () => inventoryApi.movements(detailModal!, { page: movementPage, page_size: 10 }),
+    enabled: detailModal !== null,
+  });
+
+  const refreshStock = () => {
+    queryClient.invalidateQueries({ queryKey: ['materials'] });
+    queryClient.invalidateQueries({ queryKey: ['materials-distribution'] });
+    queryClient.invalidateQueries({ queryKey: ['material-detail'] });
+    queryClient.invalidateQueries({ queryKey: ['material-movements'] });
+  };
+  const showError = (e: any) => message.error(e.response?.data?.detail || 'Failed');
+
   const purchaseMut = useMutation({
     mutationFn: ({ id, data }: { id: number; data: any }) =>
       inventoryApi.purchase(id, { ...data, purchase_date: data.purchase_date.toISOString() }),
@@ -39,9 +66,9 @@ export default function Inventory() {
       message.success('Purchase recorded');
       setPurchaseModal(null);
       purchaseForm.resetFields();
-      queryClient.invalidateQueries({ queryKey: ['materials'] });
-      queryClient.invalidateQueries({ queryKey: ['materials-distribution'] });
+      refreshStock();
     },
+    onError: showError,
   });
 
   const adjustMut = useMutation({
@@ -50,9 +77,9 @@ export default function Inventory() {
       message.success('Stock adjusted');
       setAdjustModal(null);
       adjustForm.resetFields();
-      queryClient.invalidateQueries({ queryKey: ['materials'] });
-      queryClient.invalidateQueries({ queryKey: ['materials-distribution'] });
+      refreshStock();
     },
+    onError: showError,
   });
 
   const addMut = useMutation({
@@ -61,10 +88,9 @@ export default function Inventory() {
       message.success('Material added');
       setAddModal(false);
       addForm.resetFields();
-      queryClient.invalidateQueries({ queryKey: ['materials'] });
-      queryClient.invalidateQueries({ queryKey: ['materials-distribution'] });
+      refreshStock();
     },
-    onError: (e: any) => message.error(e.response?.data?.detail || 'Failed'),
+    onError: showError,
   });
 
   // Distribution summary totals
@@ -78,7 +104,7 @@ export default function Inventory() {
       dataIndex: 'name',
       key: 'name',
       render: (name: string, r: Material) => (
-        <Button type="link" onClick={() => setDetailModal(r.id)} style={{ padding: 0, fontWeight: 500 }}>
+        <Button type="link" onClick={() => { setMovementPage(1); setDetailModal(r.id); }} style={{ padding: 0, fontWeight: 500 }}>
           {name}
         </Button>
       ),
@@ -353,7 +379,7 @@ export default function Inventory() {
         open={detailModal !== null}
         onCancel={() => setDetailModal(null)}
         footer={null}
-        width={700}
+        width={900}
       >
         {detail && (
           <div>
@@ -374,6 +400,35 @@ export default function Inventory() {
                 { title: 'Unit Cost', dataIndex: 'unit_cost', render: (v: number | null) => v ? `₹${v}` : '—' },
                 { title: 'Total', dataIndex: 'total_cost', render: (v: number | null) => v ? `₹${v}` : '—' },
                 { title: 'Supplier', dataIndex: 'supplier_name', render: (v: string | null) => v || '—' },
+              ]}
+            />
+            <Typography.Title level={5} style={{ marginTop: 16 }}>Stock History</Typography.Title>
+            <Table
+              dataSource={movements?.items || []}
+              rowKey="id"
+              size="small"
+              loading={movementsLoading}
+              pagination={{
+                current: movementPage,
+                pageSize: 10,
+                total: movements?.total || 0,
+                onChange: setMovementPage,
+                showSizeChanger: false,
+              }}
+              columns={[
+                { title: 'Date', dataIndex: 'created_at', render: (d: string) => dayjs(d).format('DD MMM YYYY HH:mm') },
+                { title: 'Movement', dataIndex: 'kind', render: (k: StockMovementKind) => MOVEMENT_LABELS[k] || k },
+                {
+                  title: 'Qty',
+                  dataIndex: 'quantity',
+                  render: (v: number) => (
+                    <span style={{ color: v < 0 ? '#cf1322' : '#389e0d' }}>{v > 0 ? `+${v}` : v}</span>
+                  ),
+                },
+                { title: 'Balance', dataIndex: 'balance_after' },
+                { title: 'Order', dataIndex: 'order_number', render: (v: number | null) => (v ? `#${v}` : '—') },
+                { title: 'By', dataIndex: 'created_by_name', render: (v: string | null) => v || '—' },
+                { title: 'Note', dataIndex: 'note', render: (v: string | null) => v || '—' },
               ]}
             />
           </div>

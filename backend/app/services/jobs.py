@@ -4,7 +4,6 @@ Like the order service, nothing here commits; the router commits once.
 """
 import re
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
@@ -27,12 +26,12 @@ from app.domain.production import (
     sync_ready_qty,
 )
 from app.models.customer import Customer
-from app.models.inventory import InventoryItem, JobMaterialAllocation, MaterialConsumptionLog
+from app.models.inventory import InventoryItem, JobMaterialAllocation
 from app.models.order import JobStatus, Order, OrderStatus, OrderType
 from app.models.print_job import PrintJobUpdateLog
 from app.schemas.order import has_printing
 from app.schemas.print_job import SECTION_FIELDS, PrintJobCreate, PrintJobUpdate
-from app.services import stock
+from app.services import inventory
 from app.services.audit import Actor, log_audit
 from app.services.locking import lock_order
 from app.services.merge import three_way_merge
@@ -204,38 +203,6 @@ def _materials_key(materials: Any) -> Any:
     )
 
 
-async def assign_materials(db: AsyncSession, order: Order, material_items: list) -> None:
-    """Allocate inventory to the job card, taking it out of stock."""
-    for item in material_items:
-        await stock.move_stock(db, item.material_id, -Decimal(str(item.quantity_assigned)))
-        db.add(JobMaterialAllocation(
-            order_id=order.id,
-            material_id=item.material_id,
-            quantity_assigned=item.quantity_assigned,
-            quantity_used=0,
-        ))
-
-
-async def return_materials(db: AsyncSession, order: Order) -> None:
-    allocs = await db.execute(select(JobMaterialAllocation).where(JobMaterialAllocation.order_id == order.id))
-    for a in allocs.scalars().all():
-        await stock.move_stock(db, a.material_id, Decimal(str(a.quantity_assigned)))
-        await db.delete(a)
-
-
-async def mark_materials_used(db: AsyncSession, order: Order) -> None:
-    allocs = await db.execute(select(JobMaterialAllocation).where(JobMaterialAllocation.order_id == order.id))
-    for a in allocs.scalars().all():
-        if float(a.quantity_used) == 0:
-            a.quantity_used = a.quantity_assigned
-            await stock.add_consumed(db, a.material_id, a.quantity_assigned)
-            db.add(MaterialConsumptionLog(
-                material_id=a.material_id,
-                order_id=order.id,
-                quantity_consumed=float(a.quantity_assigned),
-            ))
-
-
 def _is_empty_or_zero(v: Any) -> bool:
     return v is None or v == "" or v == 0 or v == "0"
 
@@ -318,7 +285,7 @@ async def create_job(db: AsyncSession, actor: Actor, data: PrintJobCreate) -> Or
     recompute_production_chain(order, active_sections(order))
 
     if data.materials:
-        await assign_materials(db, order, data.materials)
+        await inventory.assign_to_job(db, actor, order, data.materials)
 
     await db.flush()
     await log_audit(
@@ -429,10 +396,10 @@ async def update_job(db: AsyncSession, actor: Actor, job_id: int, data: PrintJob
         order.job_status = JobStatus.PRINTED
 
     if materials_changed and data.materials is not None:
-        await return_materials(db, order)
+        await inventory.return_from_job(db, actor, order)
         await db.flush()
         if data.materials:
-            await assign_materials(db, order, data.materials)
+            await inventory.assign_to_job(db, actor, order, data.materials)
 
     new_snapshot = {k: get_job_field(order, k) for k in tracked}
     diff = _diff_for_log(old_snapshot, new_snapshot)
@@ -458,9 +425,9 @@ async def change_job_status(db: AsyncSession, actor: Actor, job_id: int, target:
     old_status = order.job_status
     order.job_status = target
     if target == JobStatus.PRINTED:
-        await mark_materials_used(db, order)
+        await inventory.consume_job_allocations(db, order)
     elif target == JobStatus.CANCELLED and old_status in (JobStatus.CREATED, JobStatus.IN_PRODUCTION):
-        await return_materials(db, order)
+        await inventory.return_from_job(db, actor, order)
     elif target == JobStatus.DELIVERED:
         order.completed_at = datetime.now(timezone.utc)
 

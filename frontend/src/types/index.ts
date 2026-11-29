@@ -289,6 +289,22 @@ export interface Material {
   is_low_stock: boolean;
 }
 
+export type StockMovementKind =
+  | 'opening' | 'purchase' | 'po_receipt' | 'po_reversal' | 'sale_issue'
+  | 'sale_return' | 'job_issue' | 'job_return' | 'adjustment';
+
+export interface StockMovement {
+  id: number;
+  kind: StockMovementKind;
+  quantity: number;
+  balance_after: number;
+  order_id: number | null;
+  order_number: number | null;
+  note: string | null;
+  created_by_name: string | null;
+  created_at: string;
+}
+
 export interface MaterialPurchase {
   id: number;
   material_id: number;

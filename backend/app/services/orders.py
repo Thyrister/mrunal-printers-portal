@@ -17,7 +17,7 @@ from app.domain import workflows
 from app.domain.pricing import apply_purchase_totals, apply_sale_totals, coating_type_from_hsl, money, sheets_for
 from app.domain.production import recompute_production_chain
 from app.models.customer import Customer
-from app.models.inventory import InventoryItem, JobMaterialAllocation
+from app.models.inventory import InventoryItem, StockMovementKind
 from app.models.order import (
     JobStatus,
     Order,
@@ -38,7 +38,7 @@ from app.schemas.order import (
     missing_sale_choices,
     purchase_billing_error,
 )
-from app.services import stock
+from app.services import inventory, stock
 from app.services.audit import Actor, log_audit
 from app.services.locking import lock_order
 from app.services.merge import three_way_merge
@@ -339,6 +339,14 @@ async def update_order(db: AsyncSession, actor: Actor, order_id: int, data: Orde
     return order
 
 
+SALE_ISSUE, SALE_RETURN = StockMovementKind.SALE_ISSUE, StockMovementKind.SALE_RETURN
+PO_RECEIPT, PO_REVERSAL = StockMovementKind.PO_RECEIPT, StockMovementKind.PO_REVERSAL
+
+
+def _move(actor: Actor, order: Order, kind: StockMovementKind) -> dict[str, Any]:
+    return {"kind": kind, "order_id": order.id, "user_id": actor.user.id, "note": f"Order #{order.order_number}"}
+
+
 async def confirm_order(db: AsyncSession, actor: Actor, order_id: int) -> Order:
     order = await lock_order(db, order_id)
     if order.status != OrderStatus.DRAFT:
@@ -349,7 +357,7 @@ async def confirm_order(db: AsyncSession, actor: Actor, order_id: int) -> Order:
     if not is_purchase:
         for item in order.items:
             if item.material_id:
-                await stock.move_stock(db, item.material_id, -Decimal(str(item.quantity)))
+                await stock.move_stock(db, item.material_id, -Decimal(str(item.quantity)), **_move(actor, order, SALE_ISSUE))
     order.status = target
     label = "placed" if is_purchase else "confirmed"
     await _audit(db, actor, order, f"{label.title()} Order #{order.order_number}", status=label)
@@ -365,7 +373,7 @@ async def receive_purchase_order(db: AsyncSession, actor: Actor, order_id: int) 
         raise DomainError("Only placed purchase orders can be marked as received")
     for item in order.items:
         if item.material_id:
-            await stock.move_stock(db, item.material_id, Decimal(str(item.quantity)))
+            await stock.move_stock(db, item.material_id, Decimal(str(item.quantity)), **_move(actor, order, PO_RECEIPT))
     order.status = OrderStatus.RECEIVED
     if not order.received_date:
         order.received_date = datetime.now(timezone.utc)
@@ -391,14 +399,6 @@ async def complete_order(db: AsyncSession, actor: Actor, order_id: int) -> Order
     return order
 
 
-async def return_job_materials(db: AsyncSession, order: Order) -> None:
-    """Put a job card's unused allocations back into stock and remove them."""
-    allocs = await db.execute(select(JobMaterialAllocation).where(JobMaterialAllocation.order_id == order.id))
-    for a in allocs.scalars().all():
-        await stock.move_stock(db, a.material_id, Decimal(str(a.quantity_assigned)))
-        await db.delete(a)
-
-
 async def cancel_order(db: AsyncSession, actor: Actor, order_id: int) -> Order:
     order = await lock_order(db, order_id)
     if order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
@@ -409,14 +409,14 @@ async def cancel_order(db: AsyncSession, actor: Actor, order_id: int) -> Order:
     if order.status == OrderStatus.CONFIRMED:
         for item in order.items:
             if item.material_id:
-                await stock.move_stock(db, item.material_id, Decimal(str(item.quantity)))
+                await stock.move_stock(db, item.material_id, Decimal(str(item.quantity)), **_move(actor, order, SALE_RETURN))
     elif order.status == OrderStatus.RECEIVED:
         for item in order.items:
             if item.material_id:
-                await stock.move_stock(db, item.material_id, -Decimal(str(item.quantity)))
+                await stock.move_stock(db, item.material_id, -Decimal(str(item.quantity)), **_move(actor, order, PO_REVERSAL))
 
     if order.job_number is not None and order.job_status in (JobStatus.CREATED, JobStatus.IN_PRODUCTION):
-        await return_job_materials(db, order)
+        await inventory.return_from_job(db, actor, order)
         order.job_status = JobStatus.CANCELLED
 
     order.status = OrderStatus.CANCELLED

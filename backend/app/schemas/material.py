@@ -1,4 +1,6 @@
 from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -55,7 +57,7 @@ class MaterialPurchaseOut(BaseModel):
 
 
 class MaterialAdjust(BaseModel):
-    adjustment_type: str = Field(..., max_length=5)  # "+" or "-"
+    adjustment_type: Literal["+", "-"]
     quantity: float = Field(..., gt=0)
     reason: str = Field(..., min_length=1, max_length=500)
 
