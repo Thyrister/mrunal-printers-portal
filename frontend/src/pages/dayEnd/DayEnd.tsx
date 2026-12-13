@@ -30,11 +30,17 @@ const EVENT_LABEL: Record<string, string> = {
 
 export default function DayEnd() {
   const [params, setParams] = useSearchParams();
-  const date = params.get('date') || dayjs().format('YYYY-MM-DD');
   const queryClient = useQueryClient();
+  const { data: pending, isLoading: pendingLoading } = useQuery({
+    queryKey: ['day-end-pending'],
+    queryFn: dayEndApi.pending,
+  });
+  // Without a chosen date, open the oldest day still owed, else today.
+  const date = params.get('date') || pending?.days[0]?.date || dayjs().format('YYYY-MM-DD');
   const { data: sheet, isLoading } = useQuery({
     queryKey: ['day-end', date],
     queryFn: () => dayEndApi.get(date),
+    enabled: !!params.get('date') || !pendingLoading,
   });
   const [values, setValues] = useState<Values>({});
   useEffect(() => {
@@ -53,6 +59,7 @@ export default function DayEnd() {
       queryClient.setQueryData(['day-end', date], data);
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
       queryClient.invalidateQueries({ queryKey: ['notifications-unread'] });
+      queryClient.invalidateQueries({ queryKey: ['day-end-pending'] });
       message.success('Day handed in');
     },
     onError: (e: { response?: { data?: { detail?: unknown } } }) => {
@@ -93,7 +100,7 @@ export default function DayEnd() {
             }
           />
           {sheet.rows.length === 0 ? (
-            <Empty description="You did not work on any production stage on this day." />
+            <Empty description="You did not work on a stage that takes material inputs on this day." />
           ) : (
             <Row gutter={[16, 16]}>
               {sheet.rows.map((r) => {

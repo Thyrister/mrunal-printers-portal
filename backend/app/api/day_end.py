@@ -16,6 +16,13 @@ from app.services.audit import Actor
 router = APIRouter(prefix="/day-end", tags=["Day-end inputs"])
 
 
+@router.get("/pending")
+async def pending(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    """Days on which this user still owes day-end inputs (empty for most people)."""
+    days = await day_end.pending_days(db, user)
+    return {"count": len(days), "days": days}
+
+
 @router.get("")
 async def get_day(
     day: date | None = Query(None, alias="date"),

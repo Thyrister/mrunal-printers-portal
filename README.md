@@ -177,9 +177,12 @@ Material used (printing ink C/M/Y/K and special inks in Kg; Gloss/Matt UV and
 Drip, OGR, Chemical and Thinner in Ltr; lamination Film and Gum in Kg) is
 entered once a day instead of in the stage tabs:
 
-* **My Work → Day-End Inputs** lists every job card stage the signed-in user
-  worked on that day (started, saved, completed or reopened it themselves),
-  with an amount box for each material that stage uses. OGR shows only on jobs
+* **My Work → Day-End Inputs** appears in the sidebar (with a count) only for
+  someone who has worked on a stage that takes material and has not handed
+  that day in; it lists the job card stages that person worked on that day
+  (started, saved, completed or reopened it themselves; stages with no
+  material, such as punching or packing, are left out), with an amount box
+  for each material that stage uses. Everyone else does not see it. OGR shows only on jobs
   with OGR ticked; Thinner only for solvent based coating. **Hand in my day**
   saves it; it can be corrected later and past days can be opened with the
   date picker. Only your own work is accepted.

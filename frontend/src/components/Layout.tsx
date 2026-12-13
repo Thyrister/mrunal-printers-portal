@@ -31,6 +31,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { notificationsApi } from '../api/notifications';
+import { dayEndApi } from '../api/dayEnd';
 import type { Notification, PermissionKey } from '../types';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -79,16 +80,16 @@ const toolItems: NavLeaf[] = [
   { key: '/activity-logs', icon: <HistoryOutlined />, label: 'Activity Logs', permission: 'logs.view' },
 ];
 
-// Everyone's own inbox and end-of-day inputs.
-const personalItems: NavLeaf[] = [
-  { key: '/notifications', icon: <BellOutlined />, label: 'Notifications' },
-  { key: '/day-end', icon: <ScheduleOutlined />, label: 'Day-End Inputs' },
-];
+// Everyone's own inbox. Day-End Inputs appears only for someone who has worked
+// on a stage that takes material and has not handed that day in yet.
+const notificationsItem: NavLeaf = { key: '/notifications', icon: <BellOutlined />, label: 'Notifications' };
+const dayEndItem: NavLeaf = { key: '/day-end', icon: <ScheduleOutlined />, label: 'Day-End Inputs' };
+const personalItems: NavLeaf[] = [notificationsItem, dayEndItem];
 
 const leaf = ({ key, icon, label }: NavLeaf) => ({ key, icon, label });
 
 /** Ant Menu items for the sidebar: only what the user's permissions allow. */
-function buildMenu(can: (p: PermissionKey) => boolean, unread: number): MenuProps['items'] {
+function buildMenu(can: (p: PermissionKey) => boolean, unread: number, dayEndPending: number): MenuProps['items'] {
   const allowed = (item: NavLeaf) => !item.permission || can(item.permission);
   // Completed job cards wait here until they are delivered.
   const deliveryItem: NavLeaf = { key: '/delivery', icon: <CarOutlined />, label: 'Delivery', permission: 'jobs.view_all' };
@@ -98,14 +99,17 @@ function buildMenu(can: (p: PermissionKey) => boolean, unread: number): MenuProp
   items.push({
     type: 'group',
     label: 'My Work',
-    children: personalItems.map((item) =>
-      item.key === '/notifications' && unread > 0
+    children: [
+      [notificationsItem, unread] as const,
+      ...(dayEndPending > 0 ? [[dayEndItem, dayEndPending] as const] : []),
+    ].map(([item, count]) =>
+      count > 0
         ? {
             ...leaf(item),
             label: (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 {item.label}
-                <Badge count={unread} size="small" />
+                <Badge count={count} size="small" />
               </span>
             ),
           }
@@ -170,7 +174,12 @@ export default function AppLayout() {
     refetchInterval: 30000,
   });
 
-  const menuItems = buildMenu(can, unreadCount);
+  const { data: dayEndPending } = useQuery({
+    queryKey: ['day-end-pending'],
+    queryFn: dayEndApi.pending,
+    refetchInterval: 60000,
+  });
+  const menuItems = buildMenu(can, unreadCount, dayEndPending?.count ?? 0);
 
   const { data: notifications = [] } = useQuery({
     queryKey: ['notifications'],

@@ -96,3 +96,30 @@ async def test_closing_time_comes_from_settings(admin, stage_operator):
     assert ok(await printer.get("/day-end"))["closing_time"] == "21:30"
     assert await run_job(DAY_END_INPUTS, _at(time(21, 0))) == 0
     assert await run_job(DAY_END_INPUTS, _at(time(21, 31))) == 2
+
+
+async def test_day_end_is_only_pending_for_people_who_worked_a_stage_with_material(admin, stage_operator):
+    printer = await stage_operator("printing", name="printer")
+    packer = await stage_operator("packing", name="packer")
+    bystander = await stage_operator("uv", name="bystander")
+    j = await _printing_worked_by(admin, printer)
+
+    pending = ok(await printer.get("/day-end/pending"))
+    assert pending["count"] == 1 and pending["days"] == [{"date": _today(), "stages": 1}]
+    # Someone who worked nothing, or only a stage without material, has nothing to enter.
+    assert ok(await bystander.get("/day-end/pending")) == {"count": 0, "days": []}
+    assert ok(await bystander.get("/day-end"))["rows"] == []
+    ok(await admin.put(f"/jobs/{j['id']}", json={"printing_status": "completed"}))
+    assert ok(await packer.get("/day-end/pending"))["count"] == 0
+
+    # Handing the day in clears it.
+    ok(await printer.put("/day-end", json={"date": _today(), "entries": []}))
+    assert ok(await printer.get("/day-end/pending")) == {"count": 0, "days": []}
+
+
+async def test_reminder_only_goes_to_people_who_worked_a_stage_with_material(admin, stage_operator):
+    printer = await stage_operator("printing", name="printer")
+    await stage_operator("packing", name="packer")  # worked nothing
+    await _printing_worked_by(admin, printer)
+    # The admin started printing and the printer worked it: two reminders, none for the packer.
+    assert await run_job(DAY_END_INPUTS, _at(time(23, 58))) == 2

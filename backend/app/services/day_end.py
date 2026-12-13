@@ -11,7 +11,7 @@ Like the other services, nothing here commits; the router commits once.
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import distinct, func, select, update
+from sqlalchemy import Date, cast, distinct, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -80,6 +80,24 @@ async def _worked(db: AsyncSession, user_id: int, day: date) -> list[tuple[int, 
     return [(order_id, stage, sorted(events)) for order_id, stage, events, _first in rows.all()]
 
 
+async def _fillable(
+    db: AsyncSession, user_id: int, day: date
+) -> list[tuple[Order, str, list[str]]]:
+    """The job card stages the user worked on that day that take day-end amounts.
+    Stages with no material (punching, packing, transport, ...) are left out."""
+    worked = await _worked(db, user_id, day)
+    if not worked:
+        return []
+    orders = {
+        o.id: o for o in (await db.execute(select(Order).where(Order.id.in_({w[0] for w in worked})))).scalars()
+    }
+    return [
+        (orders[order_id], stage, events)
+        for order_id, stage, events in worked
+        if order_id in orders and day_end_materials(orders[order_id], stage)
+    ]
+
+
 async def _entries(db: AsyncSession, user_id: int, day: date) -> dict[tuple[int, str], DailyStageInput]:
     rows = await db.execute(
         select(DailyStageInput).where(DailyStageInput.user_id == user_id, DailyStageInput.work_date == day)
@@ -90,19 +108,14 @@ async def _entries(db: AsyncSession, user_id: int, day: date) -> dict[tuple[int,
 async def day_sheet(db: AsyncSession, user: User, day: date) -> dict[str, Any]:
     """The day-end form: each job card stage the user worked on that day, with what
     to enter for it and what was already entered."""
-    worked = await _worked(db, user.id, day)
-    orders = {
-        o.id: o for o in (await db.execute(select(Order).where(Order.id.in_({w[0] for w in worked})))).scalars()
-    } if worked else {}
+    worked = await _fillable(db, user.id, day)
     entered = await _entries(db, user.id, day)
     record = await db.scalar(select(OperatorDay).where(OperatorDay.user_id == user.id, OperatorDay.work_date == day))
     closing = await day_end_time(db)
 
     rows = []
-    for order_id, stage, events in worked:
-        order = orders.get(order_id)
-        if order is None:
-            continue
+    for order, stage, events in worked:
+        order_id = order.id
         mine = entered.get((order_id, stage))
         rows.append({
             "order_id": order_id,
@@ -135,6 +148,36 @@ async def day_sheet(db: AsyncSession, user: User, day: date) -> dict[str, Any]:
         "submitted_at": record.submitted_at if record else None,
         "rows": rows,
     }
+
+
+PENDING_LOOKBACK_DAYS = 14
+
+
+async def pending_days(db: AsyncSession, user: User) -> list[dict[str, Any]]:
+    """Days (oldest first) on which the user worked on a stage that takes day-end
+    amounts and has not handed the day in. Empty when there is nothing to do."""
+    today = local_now().date()
+    first = today - timedelta(days=PENDING_LOOKBACK_DAYS)
+    start, _ = day_bounds(first)
+    local_day = cast(func.timezone(settings.BUSINESS_TIMEZONE, E.occurred_at), Date)
+    candidates = sorted((await db.execute(
+        select(local_day).where(E.user_id == user.id, E.source == "user", E.occurred_at >= start).distinct()
+    )).scalars().all())
+    if not candidates:
+        return []
+    handed_in = set((await db.execute(
+        select(OperatorDay.work_date).where(
+            OperatorDay.user_id == user.id, OperatorDay.work_date.in_(candidates), OperatorDay.submitted_at.is_not(None),
+        )
+    )).scalars())
+    pending = []
+    for day in candidates:
+        if day in handed_in or day > today:
+            continue
+        stages = len(await _fillable(db, user.id, day))
+        if stages:
+            pending.append({"date": day.isoformat(), "stages": stages})
+    return pending
 
 
 # ── Handing in the day ───────────────────────────────────────────────────────
@@ -234,12 +277,12 @@ async def send_day_end_reminders(db: AsyncSession, now: datetime) -> int:
         return 0
     day = local.date()
     start, end = day_bounds(day)
-    worked = dict((await db.execute(
-        select(E.user_id, func.count(distinct(func.concat(E.order_id, ":", E.stage))))
+    candidates = (await db.execute(
+        select(distinct(E.user_id))
         .join(User, User.id == E.user_id)
         .where(E.source == "user", E.occurred_at >= start, E.occurred_at < end, User.is_active.is_(True))
-        .group_by(E.user_id)
-    )).all())
+    )).scalars().all()
+    worked = {uid: len(rows) for uid in candidates if (rows := await _fillable(db, uid, day))}
     if not worked:
         return 0
     days = {
