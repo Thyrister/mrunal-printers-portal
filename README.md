@@ -12,10 +12,57 @@ materials, billing/GST invoices, cost calculator and activity logs.
 | `frontend/` | React 18 + TypeScript + Vite + Ant Design web app |
 | `google-forms-bridge/` | Apps Script that reads the Google Form response sheet |
 | `docker-compose.yml`, `.env.example` | Local stack: Postgres + migrations + backend + frontend dev server |
+| `start-windows.ps1` / `.bat`, `stop-windows.ps1` / `.bat` | One-step setup and start on Windows (see below) |
 
 Backend code is layered: `app/api` (HTTP routers, one commit per request),
 `app/services` (use cases; flush only), `app/domain` (pure rules: production
 chain, pricing, invoicing, permissions) and `app/models` (SQLAlchemy tables).
+
+## Running on Windows
+
+Install these once (each is a normal installer; `winget` commands shown):
+
+| Needs | Version | Install |
+|---|---|---|
+| Python | 3.11 or 3.12 (**not** 3.13+) | `winget install Python.Python.3.12`, tick "Add python.exe to PATH" |
+| Node.js | 20 or newer | `winget install OpenJS.NodeJS.LTS` |
+| PostgreSQL | 14 or newer | <https://www.postgresql.org/download/windows/>; remember the password you set for the `postgres` user |
+
+Then download the code (**Code → Download ZIP** on GitHub, or `git clone`),
+unzip it, and double-click **`start-windows.bat`** (or in PowerShell:
+`powershell -ExecutionPolicy Bypass -File .\start-windows.ps1`).
+
+The first run takes a few minutes. It creates the Python environment and
+installs the packages, asks once for the PostgreSQL `postgres` password to create
+the application's database user and database, writes `backend\.env` with a
+generated secret key, database password and first-admin password (shown on
+screen and kept in that file), runs the database migrations, installs the
+frontend packages, then starts the backend (<http://localhost:8000>) and the
+frontend (<http://localhost:5173>) in two windows and opens the browser. Sign in
+as `admin@mrunalprinters.com` with the generated password, and change it under
+**Settings**.
+
+Later runs skip the setup and start in seconds. To stop, close the two
+"Mrunal" windows or run `stop-windows.bat`. Useful switches:
+`-PgAdminPassword`, `-PgHost`, `-PgPort`, `-NoBrowser`, `-SetupOnly`.
+
+Notes:
+
+* A fresh database starts with the standard dropdown lists (job descriptions,
+  punching, pasting, HSL coating, paper type, plate type, printing, sizes) and
+  the cost calculator rates; customers, suppliers and inventory start empty.
+  To bring over existing data, restore a data-only dump into the migrated
+  database (after the first start), e.g.
+  `"C:\Program Files\PostgreSQL\16\bin\pg_restore.exe" -U postgres -d mrunal_printers -a --no-owner reference_data.dump`
+  (made on the source machine with `pg_dump -Fc --data-only --no-owner -t customers -t suppliers
+  -t supplier_products -t supplier_materials -t inventory_items -t products mrunal_printers`).
+  Never commit such a dump: it holds customer data.
+* This runs the development servers, which is right for testing. For production
+  use the Docker/gunicorn setup in "Deploying" below.
+* Back up with `pg_dump -Fc mrunal_printers > backup.dump` (`pg_dump.exe` is in the
+  PostgreSQL `bin` folder).
+* If the script stops with a message, fix what it says and run it again; it
+  continues where it left off.
 
 ## 1. Database
 
@@ -33,7 +80,7 @@ The API creates the first admin from `FIRST_ADMIN_EMAIL` and
 
 ## 2. Backend
 
-Requires Python 3.11.
+Requires Python 3.11 (3.12 also works; the pinned packages have no builds for 3.13+).
 
 ```bash
 cd backend

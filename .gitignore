@@ -37,3 +37,6 @@ backend/uploads/*
 
 # Database dumps may contain customer data
 database/*.sql
+
+# Machine-specific npm settings (e.g. a corporate CA bundle path)
+frontend/.npmrc
