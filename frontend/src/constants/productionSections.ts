@@ -113,6 +113,33 @@ export const productFlow = (jobDescription?: string | null): ProductionSection[]
   return null;
 };
 
+export type OrderChoice = 'surface_finishing' | 'punching' | 'pasting' | 'hsl_coating';
+
+/**
+ * The production choices a sales order asks for, given its job description: only
+ * those for stages on a carton's or blister card's fixed route (a blister card
+ * has no Pasting, a carton no Surface and Finishing). Any other job keeps all of
+ * them. Mirrors `order_choice_fields` in the backend.
+ */
+export function orderChoiceFields(jobDescription?: string | null): OrderChoice[] {
+  const flow = productFlow(jobDescription);
+  if (!flow) return ['surface_finishing', 'punching', 'pasting', 'hsl_coating'];
+  const fields: OrderChoice[] = [];
+  if (flow.some((s) => s === 'uv' || s === 'lamination' || s === 'aqua')) fields.push('surface_finishing');
+  if (flow.includes('punching')) fields.push('punching');
+  if (flow.includes('pasting')) fields.push('pasting');
+  if (flow.includes('coating')) fields.push('hsl_coating');
+  return fields;
+}
+
+/** Surface and Finishing tick boxes that make sense on a fixed route: the
+ * finish of each surface stage on it, plus OGR. Other jobs get every option. */
+export function surfaceFinishValues(jobDescription?: string | null): string[] | null {
+  const flow = productFlow(jobDescription);
+  if (!flow) return null;
+  return [...SURFACE_SECTION_FINISH.filter(([s]) => flow.includes(s)).map(([, f]) => f), 'ogr'];
+}
+
 // Which sales-order finish gives each surface section.
 const SURFACE_SECTION_FINISH: [ProductionSection, string][] = [
   ['uv', 'uv_drip'],

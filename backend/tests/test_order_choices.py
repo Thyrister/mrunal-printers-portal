@@ -1,0 +1,42 @@
+from app.domain.production import order_choice_fields
+from tests.factories import customer, ok, sale_payload
+
+
+def test_choices_follow_the_stage_route():
+    assert order_choice_fields("Carton") == ("punching", "pasting")
+    assert order_choice_fields("Blister Card") == ("surface_finishing", "punching", "hsl_coating")
+    assert set(order_choice_fields("Job Work")) == {"surface_finishing", "punching", "pasting", "hsl_coating"}
+
+
+async def test_blister_card_order_needs_no_pasting(admin):
+    c = await customer(admin)
+    payload = {**sale_payload(c["id"]), "job_description": "Blister Card", "pasting": ["x"]}
+    created = ok(await admin.post("/orders", json=payload), 201)
+    assert created["pasting"] == []  # not on a blister card's route
+
+    # No Pasting is asked for, but Punching still is.
+    ok(await admin.post("/orders", json={**payload, "pasting": [], "punching": []}), 400)
+    ok(await admin.post("/orders", json={**payload, "pasting": []}), 201)
+
+
+async def test_carton_order_needs_no_surface_finishing(admin):
+    c = await customer(admin)
+    payload = {**sale_payload(c["id"]), "job_description": "Box Carton", "surface_finishing": [], "hsl_coating": ["x"]}
+    created = ok(await admin.post("/orders", json=payload), 201)
+    assert created["surface_finishing"] == [] and created["hsl_coating"] == []
+    ok(await admin.post("/orders", json={**payload, "pasting": []}), 400)  # carton still needs Pasting
+
+
+async def test_other_jobs_still_need_every_choice(admin):
+    c = await customer(admin)
+    payload = {**sale_payload(c["id"]), "job_description": "Job Work"}
+    ok(await admin.post("/orders", json={**payload, "pasting": []}), 400)
+    ok(await admin.post("/orders", json={**payload, "surface_finishing": []}), 400)
+
+
+async def test_changing_the_job_description_drops_choices_off_the_route(admin):
+    c = await customer(admin)
+    order = ok(await admin.post("/orders", json={**sale_payload(c["id"]), "job_description": "Job Work"}), 201)
+    assert order["pasting"]
+    updated = ok(await admin.put(f"/orders/{order['id']}", json={"job_description": "Blister Card"}))
+    assert updated["pasting"] == []

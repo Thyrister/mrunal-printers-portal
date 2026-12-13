@@ -147,6 +147,12 @@ invoiced or a purchase order is placed.
   the order, and only show Slitting once it has been started. Slitting takes
   quantity in, wastage and net quantity, like every other stage. A stage is set to
   **In Progress** or **Completed**.
+* **Order form follows the route.** The sales order / enquiry form only asks for
+  the choices that belong to the job description's stages: a carton asks for
+  Punching and Pasting (no Surface and Finishing); a blister card asks for
+  Surface and Finishing (Lamination, OGR), Punching and HSL Coating (no
+  Pasting); other jobs ask for all of them. Choices off the route are not
+  required and are not saved (the server enforces this too).
 * **Delivery.** When Transport is completed the job card is Printed and appears
   under **Sales → Delivery** until **Mark Delivered** is pressed.
 * Order and job card lists run oldest registration date first.

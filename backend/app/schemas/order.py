@@ -86,18 +86,20 @@ def missing_sale_choices(
     surface_finishing: list[str] | None,
     punching: list[str] | None,
     pasting: list[str] | None,
+    applicable: tuple[str, ...] = ("surface_finishing", "punching", "pasting"),
 ) -> list[str]:
     """Names of the choices a sales order still has to make. Each one needs a
-    real selection or "None of the above"."""
+    real selection or "None of the above". Choices that do not apply to the job
+    (see ``order_choice_fields``) are not asked for."""
     missing: list[str] = []
     if not (printing or "").strip():
         missing.append("Printing")
-    for label, values in (
-        ("Surface and Finishing", surface_finishing),
-        ("Punching", punching),
-        ("Pasting", pasting),
+    for field, label, values in (
+        ("surface_finishing", "Surface and Finishing", surface_finishing),
+        ("punching", "Punching", punching),
+        ("pasting", "Pasting", pasting),
     ):
-        if not values:
+        if field in applicable and not values:
             missing.append(label)
     return missing
 

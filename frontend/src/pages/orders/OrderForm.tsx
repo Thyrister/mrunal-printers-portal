@@ -13,7 +13,7 @@ import { jobsApi } from '../../api/jobs';
 import { inventoryApi } from '../../api/inventory';
 import { googleFormsApi, type FormLookup, type FormSubmission } from '../../api/googleForms';
 import { SURFACE_FINISHING_OPTIONS } from '../../constants/surfaceFinishing';
-import { NONE_LABEL, NONE_VALUE, hasPrinting, normalizeFinishes } from '../../constants/productionSections';
+import { NONE_LABEL, NONE_VALUE, hasPrinting, normalizeFinishes, orderChoiceFields, productFlow, surfaceFinishValues } from '../../constants/productionSections';
 import OrderAttachments from './OrderAttachments';
 import OrderPipeline from '../../components/OrderPipeline';
 import DropdownAutoComplete from '../../components/DropdownAutoComplete';
@@ -65,6 +65,7 @@ const toPurchaseLines = (order: Order): PurchaseLine[] =>
 
 function buildOrderPayload(values: any, purchaseLines: PurchaseLine[], enquiry = false): OrderCreatePayload {
   const isPurchase = values.order_type === 'purchase';
+  const choices = orderChoiceFields(values.job_description);
   const items = isPurchase
     ? purchaseLines.map((l) => ({
         material_id: l.material_id!,
@@ -86,12 +87,11 @@ function buildOrderPayload(values: any, purchaseLines: PurchaseLine[], enquiry =
     printing: !isPurchase ? (values.printing || null) : null,
     printing_front: !isPurchase && hasPrinting(values.printing) ? (values.printing_front ?? null) : null,
     printing_back: !isPurchase && hasPrinting(values.printing) ? (values.printing_back ?? null) : null,
-    surface_finishing: !isPurchase ? (values.surface_finishing || []) : [],
-    punching: !isPurchase ? (values.punching || []) : [],
-    pasting: !isPurchase ? (values.pasting || []) : [],
-    hsl_coating: !isPurchase && (String(values.job_description || '').trim().toLowerCase() === 'blister card' || (values.hsl_coating || []).length > 0)
-      ? (values.hsl_coating || [])
-      : [],
+    // Choices for stages not on this job's route (e.g. Pasting on a blister card) are not saved.
+    surface_finishing: !isPurchase && choices.includes('surface_finishing') ? (values.surface_finishing || []) : [],
+    punching: !isPurchase && choices.includes('punching') ? (values.punching || []) : [],
+    pasting: !isPurchase && choices.includes('pasting') ? (values.pasting || []) : [],
+    hsl_coating: !isPurchase && choices.includes('hsl_coating') ? (values.hsl_coating || []) : [],
     paper_type: !isPurchase ? (values.paper_type || null) : null,
     gsm: !isPurchase ? (values.gsm || null) : null,
     ups: !isPurchase ? (values.ups || null) : null,
@@ -213,7 +213,12 @@ export default function OrderForm() {
   const qty = Form.useWatch('qty', form) || 0;
   const jobDescription = Form.useWatch('job_description', form);
   const billingOptions: BillingOption[] = Form.useWatch('billing_options', form) || [];
-  const showHslCoating = String(jobDescription || '').trim().toLowerCase() === 'blister card';
+  // Only the choices for stages on this job description's route are asked for.
+  const choices = orderChoiceFields(jobDescription);
+  const finishValues = surfaceFinishValues(jobDescription);
+  const surfaceOptions = SURFACE_FINISHING_OPTIONS.filter((o) => !finishValues || finishValues.includes(o.value));
+  // HSL Coating is for blister cards; other jobs only show it if it already has a value.
+  const showHslCoating = productFlow(jobDescription) ? choices.includes('hsl_coating') : !!order?.hsl_coating?.length;
   const ups = Form.useWatch('ups', form) || 0;
   const printingChoice: string | undefined = Form.useWatch('printing', form);
   const printsSides = hasPrinting(printingChoice);
@@ -442,9 +447,9 @@ export default function OrderForm() {
       // The form rules already block this; keep a guard so a missed choice is never saved.
       const missing = [
         !String(values.printing || '').trim() && 'Printing',
-        !(values.surface_finishing || []).length && 'Surface and Finishing',
-        !(values.punching || []).length && 'Punching',
-        !(values.pasting || []).length && 'Pasting',
+        choices.includes('surface_finishing') && !(values.surface_finishing || []).length && 'Surface and Finishing',
+        choices.includes('punching') && !(values.punching || []).length && 'Punching',
+        choices.includes('pasting') && !(values.pasting || []).length && 'Pasting',
       ].filter(Boolean);
       if (missing.length > 0) {
         message.error(`Select an option, or "${NONE_LABEL}", for: ${missing.join(', ')}`);
@@ -720,18 +725,23 @@ export default function OrderForm() {
                 </Col>
               </Row>
 
+              {choices.includes('surface_finishing') && (
               <Form.Item
                 name="surface_finishing"
                 label={<span style={{ fontWeight: 700, fontSize: 16 }}>Surface and Finishing</span>}
-                extra="Choose one of UV/Drip, Lamination or Aqua. OGR (Food Grade) can be added to any of them."
+                extra={finishValues
+                  ? 'OGR (Food Grade) can be added.'
+                  : 'Choose one of UV/Drip, Lamination or Aqua. OGR (Food Grade) can be added to any of them.'}
                 normalize={normalizeFinishes}
                 rules={[{ required: true, type: 'array', min: 1, message: `Select at least one option, or "${NONE_LABEL}"` }]}
               >
                 <Checkbox.Group
-                  options={[...SURFACE_FINISHING_OPTIONS, { value: NONE_VALUE, label: NONE_LABEL }]}
+                  options={[...surfaceOptions, { value: NONE_VALUE, label: NONE_LABEL }]}
                   style={{ fontSize: 15 }}
                 />
               </Form.Item>
+              )}
+              {choices.includes('punching') && (
               <Form.Item
                 name="punching"
                 label={<span style={{ fontWeight: 700, fontSize: 16 }}>Punching</span>}
@@ -739,6 +749,8 @@ export default function OrderForm() {
               >
                 <DropdownCheckboxGroup category="punching" withNone />
               </Form.Item>
+              )}
+              {choices.includes('pasting') && (
               <Form.Item
                 name="pasting"
                 label={<span style={{ fontWeight: 700, fontSize: 16 }}>Pasting</span>}
@@ -747,9 +759,10 @@ export default function OrderForm() {
               >
                 <DropdownCheckboxGroup category="pasting" withNone single />
               </Form.Item>
+              )}
               <Form.Item
                 name="hsl_coating"
-                hidden={!showHslCoating && !(order?.hsl_coating?.length)}
+                hidden={!showHslCoating}
                 label={<span style={{ fontWeight: 700, fontSize: 16 }}>HSL Coating</span>}
               >
                 <DropdownCheckboxGroup category="hsl_coating" withNone />

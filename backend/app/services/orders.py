@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import DomainError, NotFound
 from app.domain import permissions, workflows
 from app.domain.pricing import apply_purchase_totals, apply_sale_totals, coating_type_from_hsl, money, sheets_for
-from app.domain.production import recompute_production_chain
+from app.domain.production import order_choice_fields, recompute_production_chain
 from app.models.customer import Customer
 from app.models.inventory import InventoryItem, StockMovementKind
 from app.models.invoice import Invoice, InvoiceStatus
@@ -47,10 +47,16 @@ from app.services.notifications import notify_user
 from app.services.numbering import next_order_number
 
 
-def require_sale_choices(printing, surface_finishing, punching, pasting) -> None:
-    """A sales order cannot be saved until Printing, Surface and Finishing,
-    Punching and Pasting each have a selection (or "None of the above")."""
-    missing = missing_sale_choices(printing, surface_finishing, punching, pasting)
+PRODUCTION_CHOICES = ("surface_finishing", "punching", "pasting", "hsl_coating")
+
+
+def require_sale_choices(printing, surface_finishing, punching, pasting, job_description=None) -> None:
+    """A sales order cannot be saved until Printing and every production choice
+    that applies to its job description (Surface and Finishing, Punching,
+    Pasting) has a selection (or "None of the above")."""
+    missing = missing_sale_choices(
+        printing, surface_finishing, punching, pasting, order_choice_fields(job_description)
+    )
     if missing:
         raise DomainError(f"Select an option, or \"None of the above\", for: {', '.join(missing)}.")
 
@@ -251,7 +257,11 @@ async def create_order(db: AsyncSession, actor: Actor, data: OrderCreate) -> Ord
     if data.enquiry and is_purchase:
         raise DomainError("Only sales orders can be saved as an enquiry")
     if not is_purchase:
-        require_sale_choices(data.printing, data.surface_finishing, data.punching, data.pasting)
+        applicable = order_choice_fields(data.job_description)
+        for field in PRODUCTION_CHOICES:
+            if field not in applicable:  # not part of this job's route
+                setattr(data, field, [])
+        require_sale_choices(data.printing, data.surface_finishing, data.punching, data.pasting, data.job_description)
     await _require_party(db, data.order_type, data.customer_id, data.supplier_id)
     tax_rate = require_billing(data.billing_options, data.tax_rate, purchase=is_purchase) if can_price else 0.0
     items = await build_order_items(db, data.items, data.supplier_id if is_purchase else None)
@@ -367,7 +377,13 @@ async def update_order(db: AsyncSession, actor: Actor, order_id: int, data: Orde
         if derived is not None or not order.coating_type:
             order.coating_type = derived
     if order.order_type == OrderType.SALE:
-        require_sale_choices(order.printing, order.surface_finishing, order.punching, order.pasting)
+        applicable = order_choice_fields(order.job_description)
+        for field in PRODUCTION_CHOICES:
+            if field not in applicable and getattr(order, field):
+                setattr(order, field, [])
+        require_sale_choices(
+            order.printing, order.surface_finishing, order.punching, order.pasting, order.job_description
+        )
     if "sheet_quantity" in fields and data.sheet_quantity is not None:
         order.sheet_quantity = data.sheet_quantity
     if data.customer_id is not None:
