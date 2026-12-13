@@ -99,21 +99,48 @@ export default function Settings() {
   const [dropCategory, setDropCategory] = useState('paper_type');
   const [dropModal, setDropModal] = useState(false);
   const [dropForm] = Form.useForm();
+  const [editingDrop, setEditingDrop] = useState<DropdownOption | null>(null);
 
   const { data: dropdownOpts } = useQuery({
     queryKey: ['dropdown-opts', dropCategory],
     queryFn: () => api.get<DropdownOption[]>(`/settings/dropdowns/${dropCategory}`).then((r) => r.data),
   });
 
-  const createDropMut = useMutation({
-    mutationFn: (data: any) => api.post('/settings/dropdowns', { ...data, category: dropCategory }),
+  // Only the label is required; a blank Value is stored as the label and a
+  // blank Order as 0.
+  const saveDropMut = useMutation({
+    mutationFn: (data: { label: string; value?: string; sort_order?: number | null }) => {
+      const body = { label: data.label, value: data.value ?? null, sort_order: data.sort_order ?? null };
+      return editingDrop
+        ? api.put(`/settings/dropdowns/${editingDrop.id}`, body)
+        : api.post('/settings/dropdowns', { ...body, category: dropCategory });
+    },
     onSuccess: () => {
-      message.success('Option added');
+      message.success(editingDrop ? 'Option updated' : 'Option added');
       setDropModal(false);
+      setEditingDrop(null);
       dropForm.resetFields();
       queryClient.invalidateQueries({ queryKey: ['dropdown-opts'] });
     },
+    onError: (e: { response?: { data?: { detail?: unknown } } }) => {
+      const detail = e.response?.data?.detail;
+      message.error(typeof detail === 'string' ? detail : 'Could not save the option');
+    },
   });
+
+  const openDropModal = (option: DropdownOption | null) => {
+    setEditingDrop(option);
+    dropForm.resetFields();
+    if (option) {
+      dropForm.setFieldsValue({
+        label: option.label,
+        // A value that just repeats the label is shown as blank (optional).
+        value: option.value === option.label ? undefined : option.value,
+        sort_order: option.sort_order || undefined,
+      });
+    }
+    setDropModal(true);
+  };
 
   const deleteDropMut = useMutation({
     mutationFn: (id: number) => api.delete(`/settings/dropdowns/${id}`),
@@ -261,7 +288,7 @@ export default function Settings() {
                         { label: 'Sizes', value: 'print_size' },
                       ]}
                     />
-                    <Button type="primary" icon={<PlusOutlined />} onClick={() => { setDropModal(true); dropForm.resetFields(); }}>
+                    <Button type="primary" icon={<PlusOutlined />} onClick={() => openDropModal(null)}>
                       Add Option
                     </Button>
                   </Space>
@@ -279,11 +306,14 @@ export default function Settings() {
                     {
                       title: 'Actions',
                       key: 'actions',
-                      width: 80,
+                      width: 100,
                       render: (_: unknown, r: DropdownOption) => (
-                        <Popconfirm title="Delete?" onConfirm={() => deleteDropMut.mutate(r.id)}>
-                          <Button type="text" danger icon={<DeleteOutlined />} size="small" />
-                        </Popconfirm>
+                        <Space size={0}>
+                          <Button type="text" icon={<EditOutlined />} size="small" title="Edit" onClick={() => openDropModal(r)} />
+                          <Popconfirm title="Delete?" onConfirm={() => deleteDropMut.mutate(r.id)}>
+                            <Button type="text" danger icon={<DeleteOutlined />} size="small" title="Delete" />
+                          </Popconfirm>
+                        </Space>
                       ),
                     },
                   ]}
@@ -361,21 +391,26 @@ export default function Settings() {
 
       {/* Add Dropdown Option Modal */}
       <Modal
-        title={`Add ${dropCategory.replace('_', ' ')} option`}
+        title={`${editingDrop ? 'Edit' : 'Add'} ${dropCategory.replace(/_/g, ' ')} option`}
         open={dropModal}
-        onCancel={() => setDropModal(false)}
+        onCancel={() => { setDropModal(false); setEditingDrop(null); }}
         onOk={() => dropForm.submit()}
-        confirmLoading={createDropMut.isPending}
+        confirmLoading={saveDropMut.isPending}
+        destroyOnClose
       >
-        <Form form={dropForm} layout="vertical" initialValues={{ sort_order: 0 }} onFinish={(v) => createDropMut.mutate(v)} onFinishFailed={notifyMissingFields()}>
-          <Form.Item name="label" label="Label" rules={[{ required: true }]}>
-            <Input placeholder="Display label" />
+        <Form form={dropForm} layout="vertical" preserve={false} onFinish={(v) => saveDropMut.mutate(v)} onFinishFailed={notifyMissingFields()}>
+          <Form.Item
+            name="label"
+            label="Label"
+            rules={[{ required: true, whitespace: true, message: 'Enter a label' }]}
+          >
+            <Input placeholder="Display label" maxLength={100} />
           </Form.Item>
-          <Form.Item name="value" label="Value" rules={[{ required: true }]}>
-            <Input placeholder="Stored value" />
+          <Form.Item name="value" label="Value (optional)" extra={editingDrop ? 'Leave blank to keep the current value.' : 'Leave blank to use the label.'}>
+            <Input placeholder="Stored value" maxLength={100} />
           </Form.Item>
-          <Form.Item name="sort_order" label="Sort Order">
-            <InputNumber style={{ width: '100%' }} />
+          <Form.Item name="sort_order" label="Order (optional)" extra="Leave blank for 0. Lower numbers are listed first.">
+            <InputNumber style={{ width: '100%' }} precision={0} />
           </Form.Item>
         </Form>
       </Modal>

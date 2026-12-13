@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 
 class SettingOut(BaseModel):
@@ -15,17 +15,43 @@ class SettingUpdate(BaseModel):
 
 
 class DropdownOptionCreate(BaseModel):
-    category: str
-    label: str
-    value: str
-    sort_order: int = 0
+    """Only the label is required. Value defaults to the label, order to 0."""
+    category: str = Field(min_length=1, max_length=50)
+    label: str = Field(min_length=1, max_length=100)
+    value: str | None = Field(default=None, max_length=100)
+    sort_order: int | None = None
+
+    @field_validator("category", "label")
+    @classmethod
+    def _required_text(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("must not be blank")
+        return v
+
+    @field_validator("value")
+    @classmethod
+    def _optional_text(cls, v: str | None) -> str | None:
+        return (v or "").strip() or None
 
 
 class DropdownOptionUpdate(BaseModel):
-    label: str | None = None
-    value: str | None = None
+    label: str | None = Field(default=None, min_length=1, max_length=100)
+    value: str | None = Field(default=None, max_length=100)
     sort_order: int | None = None
     is_active: bool | None = None
+
+    @field_validator("label")
+    @classmethod
+    def _label_not_blank(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("must not be blank")
+        return v.strip() if v else v
+
+    @field_validator("value")
+    @classmethod
+    def _optional_text(cls, v: str | None) -> str | None:
+        return (v or "").strip() or None
 
 
 class DropdownOptionOut(BaseModel):

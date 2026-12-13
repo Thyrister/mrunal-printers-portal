@@ -52,7 +52,10 @@ async def list_dropdown_options(category: str, db: AsyncSession = Depends(get_db
 
 @router.post("/dropdowns", response_model=DropdownOptionOut, status_code=201)
 async def create_dropdown_option(data: DropdownOptionCreate, db: AsyncSession = Depends(get_db), user: User = Depends(require_roles("super_admin", "admin"))):
-    option = DropdownOption(**data.model_dump())
+    fields = data.model_dump()
+    fields["value"] = fields["value"] or fields["label"]
+    fields["sort_order"] = fields["sort_order"] or 0
+    option = DropdownOption(**fields)
     db.add(option)
     await db.commit()
     await db.refresh(option)
@@ -65,8 +68,21 @@ async def update_dropdown_option(option_id: int, data: DropdownOptionUpdate, db:
     option = result.scalar_one_or_none()
     if not option:
         raise HTTPException(status_code=404, detail="Option not found")
-    for key, value in data.model_dump(exclude_unset=True).items():
+    changes = data.model_dump(exclude_unset=True)
+    if changes.get("label") is None:
+        changes.pop("label", None)
+    if not changes.get("value"):
+        # Blank means "keep the stored value": orders already saved hold it, so a
+        # renamed label must not change it.
+        changes.pop("value", None)
+    if "sort_order" in changes:
+        changes["sort_order"] = changes["sort_order"] or 0
+    if "is_active" in changes and changes["is_active"] is None:
+        del changes["is_active"]
+    for key, value in changes.items():
         setattr(option, key, value)
+    if not option.value:
+        option.value = option.label  # a blank Value means "same as the label"
     await db.commit()
     await db.refresh(option)
     return option
