@@ -6,6 +6,7 @@
  *
  * The portal backend calls this web app to:
  *   action=lookup  find the order-form submissions for a 10-digit phone number
+ *                  (phone=...) or for a customer / company name (name=...)
  *   action=file    fetch one artwork file from a submission, base64 encoded
  *
  * Every request must carry the shared TOKEN below. Keep the token equal to
@@ -21,6 +22,8 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 // title as the header, so a small wording difference must still be recognised.
 const HEADER_ALIASES = {
   timestamp: ['timestamp'],
+  name: ['customer name', 'party name', 'client name', 'your name', 'full name', 'name of customer'],
+  company: ['company name', 'firm name', 'company', 'firm', 'organisation', 'organization'],
   phone: ['phone number', 'phone', 'mobile number', 'mobile', 'contact number'],
   jobName: ['job name', 'jobname'],
   jobSize: ['job size', 'printing size', 'size'],
@@ -36,7 +39,10 @@ function doGet(e) {
   }
   try {
     if (params.action === 'lookup') {
-      return respond(lookupByPhone(params.phone || ''));
+      if (params.name) {
+        return respond(lookupSubmissions({ name: params.name }));
+      }
+      return respond(lookupSubmissions({ phone: params.phone || '' }));
     }
     if (params.action === 'file') {
       return respond(fetchArtwork(params.file_id || ''));
@@ -120,16 +126,28 @@ function fileSummary(id) {
   }
 }
 
-function lookupByPhone(rawPhone) {
-  const phone = normalizePhone(rawPhone);
-  if (phone.length !== 10) {
+// Find submissions either by a 10-digit phone number ({phone}) or by a name
+// ({name}) that is part of the customer name or the company name, ignoring case.
+function lookupSubmissions(query) {
+  const byName = query.name !== undefined;
+  const phone = byName ? '' : normalizePhone(query.phone);
+  const needle = byName ? String(query.name).trim().toLowerCase() : '';
+  if (byName && needle.length < 2) {
+    return { error: 'name must be at least 2 characters' };
+  }
+  if (!byName && phone.length !== 10) {
     return { error: 'phone must be 10 digits' };
   }
 
   const { headers, rows } = readResponses();
   const phoneIdx = findColumn(headers, HEADER_ALIASES.phone);
-  if (phoneIdx < 0) {
+  const nameIdx = findColumn(headers, HEADER_ALIASES.name);
+  const companyIdx = findColumn(headers, HEADER_ALIASES.company);
+  if (!byName && phoneIdx < 0) {
     return { error: 'no phone column found', columns: headers.map(String) };
+  }
+  if (byName && nameIdx < 0 && companyIdx < 0) {
+    return { error: 'no name or company column found', columns: headers.map(String) };
   }
   const timestampIdx = findColumn(headers, HEADER_ALIASES.timestamp);
   const jobNameIdx = findColumn(headers, HEADER_ALIASES.jobName);
@@ -140,11 +158,19 @@ function lookupByPhone(rawPhone) {
 
   const submissions = [];
   rows.forEach((row, i) => {
-    if (normalizePhone(row[phoneIdx]) !== phone) return;
+    if (byName) {
+      const haystack = (String(cell(row, nameIdx)) + ' ' + String(cell(row, companyIdx))).toLowerCase();
+      if (haystack.indexOf(needle) < 0) return;
+    } else if (normalizePhone(row[phoneIdx]) !== phone) {
+      return;
+    }
     const ts = cell(row, timestampIdx);
     submissions.push({
       row: i + 2, // 1-based sheet row, header is row 1
       submitted_at: ts instanceof Date ? ts.toISOString() : null,
+      name: textOrNull(cell(row, nameIdx)),
+      company: textOrNull(cell(row, companyIdx)),
+      phone: normalizePhone(cell(row, phoneIdx)) || null,
       job_name: textOrNull(cell(row, jobNameIdx)),
       job_size: textOrNull(cell(row, jobSizeIdx)),
       qty: parseQty(cell(row, qtyIdx)),
@@ -160,7 +186,7 @@ function lookupByPhone(rawPhone) {
   });
   return {
     columns: headers.map(String),
-    matched: { qty: qtyIdx, gsm: gsmIdx, job_name: jobNameIdx, job_size: jobSizeIdx, artwork: artworkIdx },
+    matched: { name: nameIdx, company: companyIdx, qty: qtyIdx, gsm: gsmIdx, job_name: jobNameIdx, job_size: jobSizeIdx, artwork: artworkIdx },
     submissions: submissions,
   };
 }

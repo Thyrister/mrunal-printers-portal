@@ -17,6 +17,7 @@ const OrderList = React.lazy(() => import('./pages/orders/OrderList'));
 const OrderForm = React.lazy(() => import('./pages/orders/OrderForm'));
 const JobList = React.lazy(() => import('./pages/jobs/JobList'));
 const JobForm = React.lazy(() => import('./pages/jobs/JobForm'));
+const DeliveryList = React.lazy(() => import('./pages/jobs/DeliveryList'));
 const Inventory = React.lazy(() => import('./pages/inventory/Inventory'));
 const Billing = React.lazy(() => import('./pages/billing/Billing'));
 const InvoiceEdit = React.lazy(() => import('./pages/billing/InvoiceEdit'));
@@ -87,6 +88,7 @@ export default function App() {
             <Route path="/orders/new" element={<PermissionGuard need={['orders.manage']}><OrderForm /></PermissionGuard>} />
             <Route path="/orders/:id/edit" element={<PermissionGuard need={['orders.view']}><OrderForm /></PermissionGuard>} />
         <Route path="/jobs" element={<JobList />} />
+        <Route path="/delivery" element={<PermissionGuard need={['jobs.view_all']}><DeliveryList /></PermissionGuard>} />
         <Route path="/jobs/new" element={<PermissionGuard need={['jobs.manage']}><JobForm /></PermissionGuard>} />
         <Route path="/jobs/:id/edit" element={<JobForm />} />
         <Route path="/jobs/:id/view" element={<JobForm />} />

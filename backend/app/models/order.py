@@ -15,6 +15,7 @@ class OrderType(str, enum.Enum):
 
 
 class OrderStatus(str, enum.Enum):
+    ENQUIRY = "enquiry"      # Sales only: an enquiry, before it is taken forward as an order
     DRAFT = "draft"
     CONFIRMED = "confirmed"
     COMPLETED = "completed"
@@ -150,6 +151,11 @@ class Order(Base):
     pasting_wastage: Mapped[int | None] = mapped_column(Integer, nullable=True)
     pasting_net_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
+    # ── Production: Slitting (blister cards) ──
+    slitting_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    slitting_wastage: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    slitting_net_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     # ── Production: Coating ──
     coating_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
     coating_wastage: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -178,6 +184,7 @@ class Order(Base):
     aqua_status: Mapped[str] = mapped_column(String(20), nullable=False, default=SectionStatus.PENDING, server_default="pending")
     punching_status: Mapped[str] = mapped_column(String(20), nullable=False, default=SectionStatus.PENDING, server_default="pending")
     pasting_status: Mapped[str] = mapped_column(String(20), nullable=False, default=SectionStatus.PENDING, server_default="pending")
+    slitting_status: Mapped[str] = mapped_column(String(20), nullable=False, default=SectionStatus.PENDING, server_default="pending")
     coating_status: Mapped[str] = mapped_column(String(20), nullable=False, default=SectionStatus.PENDING, server_default="pending")
     final_cutting_status: Mapped[str] = mapped_column(String(20), nullable=False, default=SectionStatus.PENDING, server_default="pending")
     packing_status: Mapped[str] = mapped_column(String(20), nullable=False, default=SectionStatus.PENDING, server_default="pending")

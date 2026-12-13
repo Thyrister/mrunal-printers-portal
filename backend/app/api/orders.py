@@ -9,7 +9,7 @@ from app.api.deps import get_current_user, require_permission
 from app.core.errors import DomainError, NotFound, PermissionDenied
 from app.domain import permissions
 from app.database import get_db
-from app.models.order import Order, OrderType
+from app.models.order import Order, OrderStatus, OrderType
 from app.models.user import User
 from app.schemas.order import OrderCreate, OrderUpdate, PurchasePaymentCreate
 from app.services import billing as billing_service
@@ -56,9 +56,15 @@ async def list_orders(
             query = query.where(column == value)
             count_query = count_query.where(column == value)
 
+    if not status:
+        # Enquiries have their own list; they are not orders until converted.
+        query = query.where(Order.status != OrderStatus.ENQUIRY)
+        count_query = count_query.where(Order.status != OrderStatus.ENQUIRY)
+
     total = (await db.execute(count_query)).scalar() or 0
+    # Oldest registration first.
     results = await db.execute(
-        query.order_by(Order.order_date.desc(), Order.id.desc()).offset((page - 1) * page_size).limit(page_size)
+        query.order_by(Order.order_date.asc(), Order.id.asc()).offset((page - 1) * page_size).limit(page_size)
     )
     return {
         "items": [order_out(o, show_money=_money(user)) for o in results.scalars().unique().all()],
@@ -100,6 +106,12 @@ async def update_order(
     user: User = Depends(require_permission("orders.manage")),
 ):
     order = await order_service.update_order(db, Actor.from_request(user, request), order_id, data)
+    return await _committed(db, order, user)
+
+
+@router.post("/{order_id}/convert")
+async def convert_enquiry(order_id: int, request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("orders.manage"))):
+    order = await order_service.convert_enquiry(db, Actor.from_request(user, request), order_id)
     return await _committed(db, order, user)
 
 

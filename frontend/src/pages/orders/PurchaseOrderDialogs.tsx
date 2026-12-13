@@ -8,6 +8,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { ordersApi } from '../../api/orders';
 import type { Order, PaymentMethod, PurchasePayment } from '../../types';
+import { notifyMissingFields } from '../../utils/formValidation';
 
 const rupees = (v: number) => `₹${v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -160,7 +161,7 @@ export function RecordPaymentModal({ order, canDelete, canRecord = true, onClose
       ) : !editable ? (
         <Alert type="info" showIcon message="Payments can be recorded once the purchase order is received." />
       ) : (
-        <Form form={form} layout="vertical" onFinish={(v) => recordMut.mutate(v)}>
+        <Form form={form} layout="vertical" onFinish={(v) => recordMut.mutate(v)} onFinishFailed={notifyMissingFields()}>
           <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>Record a payment</Typography.Text>
           <Space wrap align="start" size={12}>
             <Form.Item

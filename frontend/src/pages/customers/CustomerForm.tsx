@@ -3,6 +3,7 @@ import { Card, Form, Input, Button, Typography, Row, Col, message, Spin } from '
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { customersApi } from '../../api/customers';
+import { notifyMissingFields } from '../../utils/formValidation';
 
 export default function CustomerForm() {
   const { id } = useParams();
@@ -38,7 +39,7 @@ export default function CustomerForm() {
     <div>
       <Typography.Title level={4}>{isEdit ? 'Edit Customer' : 'New Customer'}</Typography.Title>
       <Card style={{ maxWidth: 800 }}>
-        <Form form={form} layout="vertical" onFinish={(v) => saveMut.mutate(v)}>
+        <Form form={form} layout="vertical" onFinish={(v) => saveMut.mutate(v)} onFinishFailed={notifyMissingFields()}>
           <Row gutter={16}>
             <Col xs={24} sm={12}>
               <Form.Item name="name" label="Name" rules={[{ required: true }]}>

@@ -12,6 +12,7 @@ import dayjs from 'dayjs';
 import {
   costCalculatorApi, CostCalcInputs, CostCalcResults, CostCalculation, CostCalcRate,
 } from '../../api/costCalculator';
+import { notifyMissingFields } from '../../utils/formValidation';
 
 const { Title, Text } = Typography;
 const { useBreakpoint } = Grid;
@@ -179,7 +180,7 @@ function CalculatorTab({
       layout="vertical"
       initialValues={initial}
       onValuesChange={(_, all) => setValues({ ...values, ...all })}
-      onFinish={(v) => saveMut.mutate(v)}
+      onFinish={(v) => saveMut.mutate(v)} onFinishFailed={notifyMissingFields()}
       requiredMark={false}
     >
       <Row gutter={[16, 16]}>
@@ -627,7 +628,7 @@ function RatesTab() {
         width={isMobile ? '100%' : 420}
         destroyOnClose
       >
-        <Form form={form} layout="vertical" onFinish={(v) => saveMut.mutate(v)}>
+        <Form form={form} layout="vertical" onFinish={(v) => saveMut.mutate(v)} onFinishFailed={notifyMissingFields()}>
           <Form.Item name="category" label="Category" rules={[{ required: true }]}>
             <Input placeholder="e.g. uv, drip_off, gold_foiling…" />
           </Form.Item>

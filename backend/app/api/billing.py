@@ -10,7 +10,7 @@ from app.core.errors import NotFound
 from app.database import get_db
 from app.models.customer import Customer
 from app.models.invoice import Invoice, InvoiceStatus
-from app.models.order import Order, OrderType
+from app.models.order import Order, OrderStatus, OrderType
 from app.models.user import User
 from app.schemas.invoice import CancelInvoiceRequest, InvoiceData, IssueInvoiceRequest
 from app.services import billing as billing_service
@@ -48,7 +48,7 @@ async def search_invoices(
 ):
     """Sales orders with their issued invoice, if any."""
     live = and_(Invoice.order_id == Order.id, Invoice.status == InvoiceStatus.ISSUED.value)
-    filters = [Order.order_type == OrderType.SALE]
+    filters = [Order.order_type == OrderType.SALE, Order.status != OrderStatus.ENQUIRY]
     if status:
         filters.append(Order.status == status)
     if customer_id:

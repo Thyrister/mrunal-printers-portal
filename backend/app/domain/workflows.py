@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from app.core.errors import DomainError
 
 SALE_TRANSITIONS: Mapping[str, frozenset[str]] = {
+    "enquiry": frozenset({"draft", "cancelled"}),
     "draft": frozenset({"confirmed", "cancelled"}),
     "confirmed": frozenset({"completed", "cancelled"}),
     "completed": frozenset(),

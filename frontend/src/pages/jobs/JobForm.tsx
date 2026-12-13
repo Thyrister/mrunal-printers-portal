@@ -48,6 +48,7 @@ import { inventoryApi } from '../../api/inventory';
 import { useAuth } from '../../context/AuthContext';
 import DropdownAutoComplete from '../../components/DropdownAutoComplete';
 import { SURFACE_FINISHING_OPTIONS } from '../../constants/surfaceFinishing';
+import { notifyMissingFields } from '../../utils/formValidation';
 import {
   NONE_LABEL,
   NONE_VALUE,
@@ -99,6 +100,7 @@ const SECTION_QTY_FIELDS: Record<
   aqua: { qty: 'aqua_qty', wastage: 'aqua_wastage', net: 'aqua_net_qty' },
   punching: { qty: 'punching_qty', wastage: 'punching_wastage', net: 'punching_net_qty' },
   pasting: { qty: 'pasting_qty', wastage: 'pasting_wastage', net: 'pasting_net_qty' },
+  slitting: { qty: 'slitting_qty', wastage: 'slitting_wastage', net: 'slitting_net_qty' },
   coating: { qty: 'coating_qty', wastage: 'coating_wastage', net: 'coating_net_qty' },
   final_cutting: {
     qty: 'final_cutting_qty_in',
@@ -130,6 +132,7 @@ const ZERO_NUMBER_FIELDS = [
   'aqua_wastage',
   'punching_wastage',
   'pasting_wastage',
+  'slitting_wastage',
   'coating_wastage',
   'final_cutting_wastage',
 ] as const;
@@ -141,8 +144,9 @@ const ZERO_DEFAULTS: Record<string, string | number> = {
 
 const isBlank = (v: unknown) => v === null || v === undefined || v === '';
 
+// A stage is either being worked on or finished. (A stage nobody has touched
+// yet is "pending": it shows no choice until one is made.)
 const STATUS_OPTIONS: { value: SectionStatus; label: string }[] = [
-  { value: 'pending', label: 'Pending' },
   { value: 'in_progress', label: 'In Progress' },
   { value: 'completed', label: 'Completed' },
 ];
@@ -268,20 +272,24 @@ export default function JobForm() {
   const activeSecs = useMemo(
     () =>
       activeSections({
+        job_description: watchedJobDescription,
         surface_finishing: watchedSurface,
         pasting: watchedPasting,
         uv_status: job?.uv_status,
         lamination_status: job?.lamination_status,
         aqua_status: job?.aqua_status,
         pasting_status: job?.pasting_status,
+        slitting_status: job?.slitting_status,
       }),
     [
+      watchedJobDescription,
       watchedSurface,
       watchedPasting,
       job?.uv_status,
       job?.lamination_status,
       job?.aqua_status,
       job?.pasting_status,
+      job?.slitting_status,
     ],
   );
   const sectionLabel = (section: string) => SECTION_LABELS[section];
@@ -587,13 +595,9 @@ export default function JobForm() {
       message.success(isEdit ? 'Job updated' : 'Job created');
       invalidateUnified();
       if (isEdit && leaveIfHandedOver(saved)) return;
-      if (isEdit) queryClient.setQueryData(['job', id], saved);
-      if (isEdit) {
-        refetchLogs();
-      } else {
-        // After creating a new job, take the user back to the Print Jobs table.
-        navigate('/jobs');
-      }
+      // Saved: back to the job card list, not the same form, so it is clear the change went through.
+      queryClient.removeQueries({ queryKey: ['job', id] });
+      navigate('/jobs');
     },
     onError: (e: { response?: { data?: { detail?: string } } }) => {
       if (handleEditConflict(e, reloadJob)) return;
@@ -623,6 +627,7 @@ export default function JobForm() {
           aqua: ['aqua_qty', 'aqua_wastage', 'aqua_net_qty'],
           punching: ['punching_qty', 'punching_wastage', 'punching_net_qty'],
           pasting: ['pasting_qty', 'pasting_wastage', 'pasting_net_qty'],
+          slitting: ['slitting_qty', 'slitting_wastage', 'slitting_net_qty'],
           coating: ['coating_qty', 'coating_wastage', 'coating_net_qty'],
           final_cutting: ['final_cutting_wastage', 'final_qty'],
           packing: ['packing_qty'],
@@ -655,6 +660,13 @@ export default function JobForm() {
       message.success(`${sectionLabel(vars.section)} saved`);
       invalidateUnified();
       if (leaveIfHandedOver(data as unknown as PrintJob)) return;
+      // Submitting a finished stage returns to the job card list. Starting a stage stays
+      // on the card, because its fields only unlock once it is In Progress.
+      if ((data as unknown as Record<string, string>)[`${vars.section}_status`] === 'completed') {
+        queryClient.removeQueries({ queryKey: ['job', id] });
+        navigate('/jobs');
+        return;
+      }
       queryClient.setQueryData(['job', id], data);
       refetchLogs();
       // After a status change, expand whichever section is now 'in_progress'
@@ -874,6 +886,7 @@ export default function JobForm() {
       aqua: (job?.aqua_status as SectionStatus) || 'pending',
       punching: (job?.punching_status as SectionStatus) || 'pending',
       pasting: (job?.pasting_status as SectionStatus) || 'pending',
+      slitting: (job?.slitting_status as SectionStatus) || 'pending',
       coating: (job?.coating_status as SectionStatus) || 'pending',
       final_cutting: (job?.final_cutting_status as SectionStatus) || 'pending',
       packing: (job?.packing_status as SectionStatus) || 'pending',
@@ -978,11 +991,12 @@ export default function JobForm() {
       <Form.Item
         name={`${section}_status`}
         label="Section Status"
+        getValueProps={(v: string | undefined) => ({ value: v === 'pending' ? undefined : v })}
         style={{ marginBottom: 0, flex: isMobile ? '1 1 auto' : '0 0 220px' }}
       >
         <Select
           options={STATUS_OPTIONS}
-          placeholder="Set status"
+          placeholder="Select status"
           disabled={isLocked || sectionSaveMut.isPending || !canWorkOn(section)}
           loading={sectionSaveMut.isPending}
           onChange={(val) => {
@@ -1223,7 +1237,7 @@ export default function JobForm() {
         <DropdownCheckboxGroup category="punching" withNone disabled={!canEditInformation} />
       </Form.Item>
       <Form.Item name="pasting" label="Pasting" className={readonlyCheckClass}>
-        <DropdownCheckboxGroup category="pasting" withNone disabled={!canEditInformation} />
+        <DropdownCheckboxGroup category="pasting" withNone single disabled={!canEditInformation} />
       </Form.Item>
       <Form.Item name="hsl_coating" label="HSL Coating" hidden={!showHslField} className={readonlyCheckClass}>
         <DropdownCheckboxGroup category="hsl_coating" withNone disabled={!canEditInformation} />
@@ -1255,7 +1269,7 @@ export default function JobForm() {
           </Form.Item>
         </Col>
         <Col xs={24} sm={6}>
-          <Form.Item name="full_size" label="Full Size">
+          <Form.Item name="full_size" label="Job Size">
             <DropdownAutoComplete category="print_size" placeholder="e.g. 25 x 36" disabled={!canEditCutting} />
           </Form.Item>
         </Col>
@@ -1767,6 +1781,33 @@ export default function JobForm() {
     </>
   );
 
+  const SLITTING_FIELDS = ['slitting_qty', 'slitting_wastage', 'slitting_net_qty'];
+  const slittingTab = (
+    <>
+      <SectionLock section="slitting">
+      <Row gutter={16}>
+        <Col xs={12} sm={8}>
+          <Form.Item name="slitting_qty" label={qtyFromLabel('slitting')}>
+            <InputNumber style={{ width: '100%' }} disabled />
+          </Form.Item>
+        </Col>
+        <Col xs={12} sm={8}>
+          <Form.Item name="slitting_wastage" label="Wastage">
+            <InputNumber min={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </Col>
+        <Col xs={12} sm={8}>
+          <Form.Item name="slitting_net_qty" label="Net QTY (auto)">
+            <InputNumber style={{ width: '100%' }} disabled />
+          </Form.Item>
+        </Col>
+      </Row>
+      {allowanceRow('slitting')}
+      </SectionLock>
+      {sectionFooter('slitting', SLITTING_FIELDS)}
+    </>
+  );
+
   const COATING_FIELDS = [
     'coating_qty',
     'coating_wastage',
@@ -2017,6 +2058,7 @@ export default function JobForm() {
           s === 'aqua' ? aquaTab :
           s === 'punching' ? punchingTab :
           s === 'pasting' ? pastingTab :
+          s === 'slitting' ? slittingTab :
           s === 'coating' ? coatingTab :
           s === 'final_cutting' ? finalCuttingTab :
           s === 'packing' ? packingTab :
@@ -2084,7 +2126,7 @@ export default function JobForm() {
             // boxes) default to 0 so Net QTY = QTY out of the box.
             ...ZERO_DEFAULTS,
           }}
-          onFinish={(v) => saveMut.mutate(v)}
+          onFinish={(v) => saveMut.mutate(v)} onFinishFailed={notifyMissingFields()}
           onValuesChange={onAnyValueChange}
         >
           <Tabs

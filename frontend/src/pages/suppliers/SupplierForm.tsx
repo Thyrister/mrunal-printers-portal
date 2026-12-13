@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { suppliersApi } from '../../api/suppliers';
 import { inventoryApi } from '../../api/inventory';
 import { useAuth } from '../../context/AuthContext';
+import { notifyMissingFields } from '../../utils/formValidation';
 
 // Phone: digits, +, -, spaces, 7–20 chars
 const PHONE_RULE = {
@@ -86,7 +87,7 @@ export default function SupplierForm() {
     <div>
       <Typography.Title level={4}>{isEdit ? 'Edit Supplier' : 'New Supplier'}</Typography.Title>
       <Card style={{ maxWidth: 800 }}>
-        <Form form={form} layout="vertical" onFinish={(v) => saveMut.mutate(v)}>
+        <Form form={form} layout="vertical" onFinish={(v) => saveMut.mutate(v)} onFinishFailed={notifyMissingFields()}>
           <Row gutter={16}>
             <Col xs={24} sm={12}>
               <Form.Item

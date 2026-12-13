@@ -9,6 +9,7 @@ import { useAuth } from '../../context/AuthContext';
 import type { User, DropdownOption, ProductionSection } from '../../types';
 import { SECTION_LABELS, SECTION_ORDER } from '../../constants/productionSections';
 import api from '../../api/client';
+import { notifyMissingFields } from '../../utils/formValidation';
 
 const STAGE_OPTIONS = SECTION_ORDER.map((s) => ({ label: SECTION_LABELS[s], value: s }));
 
@@ -129,7 +130,7 @@ export default function Settings() {
             label: 'Change Password',
             children: (
               <Card title="Change Password" style={{ maxWidth: 480 }}>
-                <Form form={pwForm} layout="vertical" onFinish={(v) => changePasswordMut.mutate(v)}>
+                <Form form={pwForm} layout="vertical" onFinish={(v) => changePasswordMut.mutate(v)} onFinishFailed={notifyMissingFields()}>
                   <Form.Item name="current_password" label="Current Password" rules={[{ required: true }]}>
                     <Input.Password placeholder="Enter current password" />
                   </Form.Item>
@@ -295,7 +296,7 @@ export default function Settings() {
         onOk={() => userForm.submit()}
         confirmLoading={createUserMut.isPending}
       >
-        <Form form={userForm} layout="vertical" onFinish={(v) => createUserMut.mutate(v)}>
+        <Form form={userForm} layout="vertical" onFinish={(v) => createUserMut.mutate(v)} onFinishFailed={notifyMissingFields()}>
           <Form.Item name="full_name" label="Full Name" rules={[{ required: true }]}>
             <Input placeholder="Full name" />
           </Form.Item>
@@ -332,7 +333,7 @@ export default function Settings() {
         <Form
           form={editForm}
           layout="vertical"
-          onFinish={(v) => editing && updateUserMut.mutate({ id: editing.id, ...v })}
+          onFinish={(v) => editing && updateUserMut.mutate({ id: editing.id, ...v })} onFinishFailed={notifyMissingFields()}
         >
           <Form.Item name="full_name" label="Full Name" rules={[{ required: true }]}>
             <Input />
@@ -360,7 +361,7 @@ export default function Settings() {
         onOk={() => dropForm.submit()}
         confirmLoading={createDropMut.isPending}
       >
-        <Form form={dropForm} layout="vertical" initialValues={{ sort_order: 0 }} onFinish={(v) => createDropMut.mutate(v)}>
+        <Form form={dropForm} layout="vertical" initialValues={{ sort_order: 0 }} onFinish={(v) => createDropMut.mutate(v)} onFinishFailed={notifyMissingFields()}>
           <Form.Item name="label" label="Label" rules={[{ required: true }]}>
             <Input placeholder="Display label" />
           </Form.Item>

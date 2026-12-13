@@ -59,6 +59,12 @@ async def lookup_submissions(phone_digits: str) -> dict:
     return await _call({"action": "lookup", "phone": phone_digits})
 
 
+async def lookup_submissions_by_name(text: str) -> dict:
+    """Latest-first order-form submissions whose name or company contains the text.
+    Needs the bridge script version that supports the `name` search."""
+    return await _call({"action": "lookup", "name": text})
+
+
 async def fetch_artwork(file_id: str) -> dict:
     """Name, MIME type and base64 content of one artwork file from a submission."""
     return await _call({"action": "file", "file_id": file_id})

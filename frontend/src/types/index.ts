@@ -144,7 +144,7 @@ export interface Order {
   tax_rate: number;
   tax_amount: number;
   total: number;
-  status: 'draft' | 'confirmed' | 'completed' | 'cancelled' | 'placed' | 'received';
+  status: 'enquiry' | 'draft' | 'confirmed' | 'completed' | 'cancelled' | 'placed' | 'received';
   notes: string | null;
   received_date: string | null;
   deliver_by_date: string | null;
@@ -235,6 +235,10 @@ export interface PrintJob {
   pasting_qty: number | null;
   pasting_wastage: number | null;
   pasting_net_qty: number | null;
+  // Slitting (blister cards)
+  slitting_qty: number | null;
+  slitting_wastage: number | null;
+  slitting_net_qty: number | null;
   // Coating
   coating_qty: number | null;
   coating_wastage: number | null;
@@ -266,6 +270,7 @@ export interface PrintJob {
   lamination_status: SectionStatus;
   aqua_status: SectionStatus;
   pasting_status: SectionStatus;
+  slitting_status: SectionStatus;
   coating_status: SectionStatus;
   final_cutting_status: SectionStatus;
   packing_status: SectionStatus;
@@ -284,6 +289,7 @@ export type ProductionSection =
   | 'aqua'
   | 'punching'
   | 'pasting'
+  | 'slitting'
   | 'coating'
   | 'final_cutting'
   | 'packing'

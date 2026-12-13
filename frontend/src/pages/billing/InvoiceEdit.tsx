@@ -9,6 +9,7 @@ import {
   billingApi, type CustomInvoiceRequest, type InvoicePrefill, type InvoiceItem, type IssuedInvoice,
 } from '../../api/billing';
 import { useAuth } from '../../context/AuthContext';
+import { notifyMissingFields } from '../../utils/formValidation';
 
 const lineAmount = (it?: Partial<InvoiceItem>) => Math.round((it?.qty || 0) * (it?.rate || 0) * 100) / 100;
 
@@ -193,7 +194,7 @@ export default function InvoiceEdit() {
         />
       )}
 
-      <Form form={form} layout="vertical" onFinish={handlePreview} disabled={!!issued}>
+      <Form form={form} layout="vertical" onFinish={handlePreview} onFinishFailed={notifyMissingFields()} disabled={!!issued}>
         {/* Invoice Meta */}
         <Card title="Invoice Details" style={{ marginBottom: 16 }} size="small">
           <Row gutter={16} style={{ marginBottom: 12 }}>

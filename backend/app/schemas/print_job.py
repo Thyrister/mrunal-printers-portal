@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from pydantic import BaseModel, Field, field_validator
 from app.schemas.material import JobMaterialAllocationCreate, JobMaterialAllocationOut
-from app.schemas.order import _check_choices, _check_finishes
+from app.schemas.order import _check_choices, _check_finishes, _check_single
 
 # Section -> list of fields that belong to it (used for diff & audit logging)
 SECTION_FIELDS: dict[str, tuple[str, ...]] = {
@@ -54,6 +54,7 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
     "aqua": ("aqua_qty", "aqua_wastage", "aqua_net_qty", "aqua", "aqua_status"),
     "punching": ("punching_qty", "punching_wastage", "punching_net_qty", "punching_status"),
     "pasting": ("pasting_qty", "pasting_wastage", "pasting_net_qty", "pasting_status"),
+    "slitting": ("slitting_qty", "slitting_wastage", "slitting_net_qty", "slitting_status"),
     "coating": ("coating_qty", "coating_wastage", "coating_net_qty", "coating_type", "thinner", "coating_status"),
     "final_cutting": ("final_cutting_wastage", "final_qty", "ready_qty", "final_cutting_status"),
     "packing": ("packing_qty", "packing_bundles", "packing_boxes", "packing_status"),
@@ -122,6 +123,9 @@ class PrintJobCreate(BaseModel):
     pasting_qty: int | None = None
     pasting_wastage: int | None = None
     pasting_net_qty: int | None = None
+    slitting_qty: int | None = None
+    slitting_wastage: int | None = None
+    slitting_net_qty: int | None = None
     # Coating
     coating_qty: int | None = None
     coating_wastage: int | None = None
@@ -153,6 +157,11 @@ class PrintJobCreate(BaseModel):
     @classmethod
     def choices_known(cls, values: list[str] | None) -> list[str] | None:
         return None if values is None else _check_choices(values)
+
+    @field_validator("pasting")
+    @classmethod
+    def pasting_single(cls, values: list[str] | None) -> list[str] | None:
+        return None if values is None else _check_single(values, "Pasting")
 
 
 class PrintJobUpdate(BaseModel):
@@ -212,6 +221,9 @@ class PrintJobUpdate(BaseModel):
     pasting_qty: int | None = None
     pasting_wastage: int | None = None
     pasting_net_qty: int | None = None
+    slitting_qty: int | None = None
+    slitting_wastage: int | None = None
+    slitting_net_qty: int | None = None
     coating_qty: int | None = None
     coating_wastage: int | None = None
     coating_net_qty: int | None = None
@@ -234,6 +246,7 @@ class PrintJobUpdate(BaseModel):
     lamination_status: str | None = Field(default=None, max_length=20)
     aqua_status: str | None = Field(default=None, max_length=20)
     pasting_status: str | None = Field(default=None, max_length=20)
+    slitting_status: str | None = Field(default=None, max_length=20)
     coating_status: str | None = Field(default=None, max_length=20)
     final_cutting_status: str | None = Field(default=None, max_length=20)
     packing_status: str | None = Field(default=None, max_length=20)
@@ -244,7 +257,7 @@ class PrintJobUpdate(BaseModel):
 
     @field_validator(
         "printing_status", "uv_status", "punching_status", "lamination_status", "aqua_status",
-        "pasting_status", "coating_status", "final_cutting_status", "packing_status", "transport_status",
+        "pasting_status", "slitting_status", "coating_status", "final_cutting_status", "packing_status", "transport_status",
     )
     @classmethod
     def section_status_known(cls, value: str | None) -> str | None:
@@ -261,6 +274,11 @@ class PrintJobUpdate(BaseModel):
     @classmethod
     def choices_known(cls, values: list[str] | None) -> list[str] | None:
         return None if values is None else _check_choices(values)
+
+    @field_validator("pasting")
+    @classmethod
+    def pasting_single(cls, values: list[str] | None) -> list[str] | None:
+        return None if values is None else _check_single(values, "Pasting")
 
 
 class PrintJobOut(BaseModel):
@@ -326,6 +344,9 @@ class PrintJobOut(BaseModel):
     pasting_qty: int | None = None
     pasting_wastage: int | None = None
     pasting_net_qty: int | None = None
+    slitting_qty: int | None = None
+    slitting_wastage: int | None = None
+    slitting_net_qty: int | None = None
     coating_qty: int | None = None
     coating_wastage: int | None = None
     coating_net_qty: int | None = None
@@ -349,6 +370,7 @@ class PrintJobOut(BaseModel):
     lamination_status: str = "pending"
     aqua_status: str = "pending"
     pasting_status: str = "pending"
+    slitting_status: str = "pending"
     coating_status: str = "pending"
     final_cutting_status: str = "pending"
     packing_status: str = "pending"

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Table, Button, Card, Typography, Space, Tag, Select, message, Grid, List, Dropdown, Modal, Input } from 'antd';
+import { Table, Button, Card, Typography, Space, Tag, Select, message, Grid, List, Dropdown, Modal, Input, Segmented } from 'antd';
 import {
   PlusOutlined,
   CheckOutlined,
@@ -14,6 +14,7 @@ import {
   WhatsAppOutlined,
   MailOutlined,
   WalletOutlined,
+  SwapRightOutlined,
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -25,10 +26,14 @@ import dayjs from 'dayjs';
 
 const { useBreakpoint } = Grid;
 
+// The ?type= the order form and sidebar use: enquiries have their own.
+const typeOf = (r: Order) => (r.status === 'enquiry' ? 'enquiry' : r.order_type);
+
 const statusLabel = (r: Order) =>
   r.order_type === 'purchase' && r.status === 'completed' ? 'COMPLETED & PAID' : r.status.toUpperCase();
 
 const statusColors: Record<string, string> = {
+  enquiry: 'gold',
   draft: 'default',
   confirmed: 'processing',
   completed: 'success',
@@ -60,15 +65,24 @@ export default function OrderList() {
     if (cid) setCustomerId(Number(cid));
     // The sidebar links to /orders?type=sale and /orders?type=purchase so the
     // Sales and Purchasing groups each land on their own subset.
+    // /orders?type=enquiry lists the sales enquiries.
     const t = searchParams.get('type');
-    setOrderType(t === 'sale' || t === 'purchase' ? t : undefined);
+    setOrderType(t === 'sale' || t === 'purchase' || t === 'enquiry' ? t : undefined);
     setPage(1);
   }, [searchParams]);
   const queryClient = useQueryClient();
 
+  const viewEnquiries = orderType === 'enquiry';
   const { data, isLoading } = useQuery({
     queryKey: ['orders', page, orderType, status, customerId],
-    queryFn: () => ordersApi.list({ page, page_size: 20, order_type: orderType, status, customer_id: customerId }),
+    queryFn: () =>
+      ordersApi.list({
+        page,
+        page_size: 20,
+        order_type: viewEnquiries ? 'sale' : orderType,
+        status: viewEnquiries ? 'enquiry' : status,
+        customer_id: customerId,
+      }),
   });
 
   const invalidateUnified = () => {
@@ -83,6 +97,14 @@ export default function OrderList() {
   const confirmMut = useMutation({
     mutationFn: ordersApi.confirm,
     onSuccess: (_d, _v, _ctx) => { message.success('Order confirmed'); invalidateUnified(); },
+    onError: (e: any) => message.error(e.response?.data?.detail || 'Failed'),
+  });
+  const convertMut = useMutation({
+    mutationFn: ordersApi.convert,
+    onSuccess: (o) => {
+      message.success(`Enquiry #${o.order_number} is now a draft order. Confirm it from Sales Orders.`);
+      invalidateUnified();
+    },
     onError: (e: any) => message.error(e.response?.data?.detail || 'Failed'),
   });
   const receiveMut = useMutation({
@@ -246,7 +268,7 @@ export default function OrderList() {
       width: 300,
       render: (_: unknown, r: Order) => (
         <Space size="small" wrap>
-          <Button size="small" icon={<EyeOutlined />} onClick={() => navigate(`/orders/${r.id}/edit?type=${r.order_type}`)}>Details</Button>
+          <Button size="small" icon={<EyeOutlined />} onClick={() => navigate(`/orders/${r.id}/edit?type=${typeOf(r)}`)}>Details</Button>
           {r.print_job_id && canSeeJobs && (
             <Button size="small" icon={<FileTextOutlined />} onClick={() => navigate(`/jobs/${r.print_job_id}/edit`)}>
               View Job
@@ -256,6 +278,16 @@ export default function OrderList() {
             <Button size="small" icon={<PlusOutlined />} onClick={() => navigate(`/jobs/new?order_id=${r.id}`)}>
               Create Job
             </Button>
+          )}
+          {canManage && r.status === 'enquiry' && (
+            <>
+              <Button size="small" type="primary" icon={<SwapRightOutlined />} loading={convertMut.isPending} onClick={() => convertMut.mutate(r.id)}>
+                Convert to Order
+              </Button>
+              {canCancel && (
+                <Button size="small" danger icon={<CloseOutlined />} onClick={() => cancelMut.mutate(r.id)}>Cancel</Button>
+              )}
+            </>
           )}
           {canManage && r.status === 'draft' && (
             <>
@@ -300,7 +332,7 @@ export default function OrderList() {
               <Button size="small" icon={<MailOutlined />} onClick={() => setEmailOrder(r)}>Draft Email</Button>
             </>
           )}
-          {r.order_type === 'sale' && r.status !== 'cancelled' && canBill && (
+          {r.order_type === 'sale' && r.status !== 'cancelled' && r.status !== 'enquiry' && canBill && (
             <Button
               size="small"
               icon={<FilePdfOutlined />}
@@ -309,7 +341,7 @@ export default function OrderList() {
               Invoice
             </Button>
           )}
-          {r.order_type === 'sale' && canManage && (
+          {r.order_type === 'sale' && r.status !== 'enquiry' && canManage && (
             <Button
               size="small"
               icon={<ShareAltOutlined />}
@@ -329,7 +361,12 @@ export default function OrderList() {
     if (r.print_job_id && canSeeJobs) {
       items.push({ key: 'view-job', label: <span><FileTextOutlined /> View Job Card</span>, onClick: () => navigate(`/jobs/${r.print_job_id}/edit`) });
     }
-    if (canManage && r.status === 'draft') {
+    if (canManage && r.status === 'enquiry') {
+      items.push({ key: 'convert', label: <span><SwapRightOutlined /> Convert to Order</span>, onClick: () => convertMut.mutate(r.id) });
+      if (canCancel) {
+        items.push({ key: 'cancel', label: <span><CloseOutlined /> Cancel</span>, danger: true, onClick: () => cancelMut.mutate(r.id) });
+      }
+    } else if (canManage && r.status === 'draft') {
       items.push({
         key: 'confirm',
         label: <span><CheckOutlined /> {r.order_type === 'purchase' ? 'Place' : 'Confirm'}</span>,
@@ -364,10 +401,10 @@ export default function OrderList() {
       items.push({ key: 'po-email', label: <span><MailOutlined /> Draft Email</span>, onClick: () => setEmailOrder(r) });
     }
     if (r.order_type === 'sale') {
-      if (r.status !== 'cancelled' && canBill) {
+      if (r.status !== 'cancelled' && r.status !== 'enquiry' && canBill) {
         items.push({ key: 'invoice', label: <span><FilePdfOutlined /> Invoice</span>, onClick: () => navigate(`/billing?order_number=${r.order_number}`) });
       }
-      if (canManage) items.push({ key: 'share', label: <span><ShareAltOutlined /> Share Tracking Link</span>, onClick: () => handleShare(r) });
+      if (canManage && r.status !== 'enquiry') items.push({ key: 'share', label: <span><ShareAltOutlined /> Share Tracking Link</span>, onClick: () => handleShare(r) });
     }
     return (
       <List.Item style={{ padding: 0, border: 'none', marginBottom: 8 }}>
@@ -375,7 +412,7 @@ export default function OrderList() {
           size="small"
           style={{ width: '100%' }}
           bodyStyle={{ padding: 12 }}
-          onClick={() => navigate(`/orders/${r.id}/edit?type=${r.order_type}`)}
+          onClick={() => navigate(`/orders/${r.id}/edit?type=${typeOf(r)}`)}
           hoverable
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -435,12 +472,25 @@ export default function OrderList() {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <Typography.Title level={4} style={{ margin: 0 }}>
-          {orderType === 'sale' ? 'Sales Orders' : orderType === 'purchase' ? 'Purchase Orders' : 'Orders'}
+          {viewEnquiries ? 'Enquiries' : orderType === 'sale' ? 'Sales Orders' : orderType === 'purchase' ? 'Purchase Orders' : 'Orders'}
         </Typography.Title>
         {canManage && (
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate(orderType ? `/orders/new?type=${orderType}` : '/orders/new')}>
-          {isMobile ? 'New' : 'New Order/Enquiry'}
-        </Button>
+          <Space wrap>
+            {orderType === 'purchase' ? (
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/orders/new?type=purchase')}>
+                {isMobile ? 'New' : 'New Purchase Order'}
+              </Button>
+            ) : (
+              <>
+                <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/orders/new?type=sale')}>
+                  New Order
+                </Button>
+                <Button icon={<PlusOutlined />} onClick={() => navigate('/orders/new?type=enquiry')}>
+                  Enquiry
+                </Button>
+              </>
+            )}
+          </Space>
         )}
       </div>
       <Card bodyStyle={{ padding: isMobile ? 12 : 0 }}>
@@ -452,19 +502,18 @@ export default function OrderList() {
             flexWrap: 'wrap',
           }}
         >
-          <Select
-            placeholder="All Types"
-            allowClear
-            value={orderType}
-            // Goes through the URL (the effect above picks it up) so the sidebar highlight follows.
-            onChange={(v) => setSearchParams((p) => { if (v) p.set('type', v); else p.delete('type'); return p; })}
-            style={{ width: isMobile ? '48%' : 140, minWidth: 120 }}
-            options={[
-              { label: 'Sales', value: 'sale' },
-              { label: 'Purchases', value: 'purchase' },
-            ]}
-          />
-          <Select
+          {orderType !== 'purchase' && (
+            <Segmented
+              value={viewEnquiries ? 'enquiry' : 'sale'}
+              // Goes through the URL (the effect above picks it up) so the sidebar highlight follows.
+              onChange={(v) => setSearchParams((p) => { p.set('type', String(v)); return p; })}
+              options={[
+                { label: 'Orders', value: 'sale' },
+                { label: 'Enquiries', value: 'enquiry' },
+              ]}
+            />
+          )}
+          {!viewEnquiries && <Select
             placeholder="All Statuses"
             allowClear
             onChange={(v) => { setStatus(v); setPage(1); }}
@@ -477,7 +526,7 @@ export default function OrderList() {
               { label: 'Completed', value: 'completed' },
               { label: 'Cancelled', value: 'cancelled' },
             ]}
-          />
+          />}
         </div>
         {isMobile ? (
           <List
@@ -493,7 +542,7 @@ export default function OrderList() {
               simple: true,
               align: 'center',
             }}
-            locale={{ emptyText: 'No orders' }}
+            locale={{ emptyText: viewEnquiries ? 'No enquiries' : 'No orders' }}
           />
         ) : (
           <Table
@@ -507,7 +556,7 @@ export default function OrderList() {
               total: data?.total || 0,
               pageSize: 20,
               onChange: setPage,
-              showTotal: (t) => `${t} orders`,
+              showTotal: (t) => `${t} ${viewEnquiries ? 'enquiries' : 'orders'}`,
             }}
             style={{ marginTop: 8 }}
           />

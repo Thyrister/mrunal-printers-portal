@@ -4,6 +4,8 @@ import type { EditBase } from './editConflict';
 
 export interface OrderCreatePayload {
   order_type: 'sale' | 'purchase';
+  /** Save a sales order as an enquiry, to be converted to an order later. */
+  enquiry?: boolean;
   customer_id?: number | null;
   supplier_id?: number | null;
   order_date: string;
@@ -59,6 +61,7 @@ export const ordersApi = {
   create: (data: OrderCreatePayload) => api.post<Order>('/orders', data).then((r) => r.data),
   update: (id: number, data: Partial<OrderCreatePayload>, base?: EditBase) =>
     api.put<Order>(`/orders/${id}`, base ? { ...data, base } : data).then((r) => r.data),
+  convert: (id: number) => api.post<Order>(`/orders/${id}/convert`).then((r) => r.data),
   confirm: (id: number) => api.post<Order>(`/orders/${id}/confirm`).then((r) => r.data),
   receive: (id: number) => api.post<Order>(`/orders/${id}/receive`).then((r) => r.data),
   complete: (id: number) => api.post<Order>(`/orders/${id}/complete`).then((r) => r.data),

@@ -165,6 +165,7 @@ def job_fields(order: Order) -> dict[str, Any]:
         "lamination_qty", "lamination_wastage", "lamination_net_qty",
         "aqua_qty", "aqua_wastage", "aqua_net_qty",
         "pasting_qty", "pasting_wastage", "pasting_net_qty",
+        "slitting_qty", "slitting_wastage", "slitting_net_qty",
         "coating_qty", "coating_wastage", "coating_net_qty", "coating_type", "food_grade", "thinner",
         "final_cutting_wastage", "final_qty", "ready_qty",
         "packing_qty", "packing_bundles", "packing_boxes",

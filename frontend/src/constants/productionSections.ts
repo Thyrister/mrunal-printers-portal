@@ -8,6 +8,7 @@ export const SECTION_ORDER: ProductionSection[] = [
   'aqua',
   'punching',
   'pasting',
+  'slitting',
   'coating',
   'final_cutting',
   'packing',
@@ -23,6 +24,7 @@ export const SECTION_LABELS: Record<string, string> = {
   aqua: 'Aqua',
   punching: 'Punching',
   pasting: 'Pasting',
+  slitting: 'Slitting',
   coating: 'Coating',
   final_cutting: 'Final Cutting',
   packing: 'Type of Packing',
@@ -86,13 +88,30 @@ export function normalizeNone(next: string[] = [], prev: string[] = []): string[
 }
 
 interface ActiveSectionInput {
+  job_description?: string | null;
   surface_finishing?: string[] | null;
   pasting?: string[] | null;
   uv_status?: string | null;
   lamination_status?: string | null;
   aqua_status?: string | null;
   pasting_status?: string | null;
+  slitting_status?: string | null;
 }
+
+// Jobs with a fixed route through production, whatever was ticked on the order.
+// Final Cutting is the "cutting" step. Mirrors CARTON_FLOW / BLISTER_CARD_FLOW
+// in the backend.
+const CARTON_FLOW: ProductionSection[] = ['printing', 'punching', 'pasting', 'packing', 'transport'];
+const BLISTER_CARD_FLOW: ProductionSection[] = [
+  'printing', 'punching', 'lamination', 'slitting', 'coating', 'final_cutting', 'packing', 'transport',
+];
+
+export const productFlow = (jobDescription?: string | null): ProductionSection[] | null => {
+  const text = (jobDescription ?? '').trim().toLowerCase();
+  if (text.includes('carton')) return CARTON_FLOW;
+  if (text.includes('blister')) return BLISTER_CARD_FLOW;
+  return null;
+};
 
 // Which sales-order finish gives each surface section.
 const SURFACE_SECTION_FINISH: [ProductionSection, string][] = [
@@ -102,12 +121,15 @@ const SURFACE_SECTION_FINISH: [ProductionSection, string][] = [
 ];
 
 /**
- * The production sections a job card goes through. UV/Drip, Lamination and Aqua
- * each get a section only when the order ticked them, and Pasting only when it
- * asked for pasting. A section that was already started stays visible.
- * Mirrors `active_sections` in the backend.
+ * The production sections a job card goes through. A carton or a blister card
+ * follows its fixed route (`productFlow`). For other jobs UV/Drip, Lamination
+ * and Aqua each get a section only when the order ticked them, Pasting only when
+ * it asked for pasting, and Slitting only once started. A section that was
+ * already started stays visible. Mirrors `active_sections` in the backend.
  */
 export function activeSections(job: ActiveSectionInput): ProductionSection[] {
+  const flow = productFlow(job.job_description);
+  if (flow) return flow;
   const chosen = withoutNone(job.surface_finishing);
   const status = job as unknown as Record<string, string | null | undefined>;
   const skipped = new Set<ProductionSection>();
@@ -119,6 +141,7 @@ export function activeSections(job: ActiveSectionInput): ProductionSection[] {
   if (!withoutNone(job.pasting).length && (job.pasting_status ?? 'pending') === 'pending') {
     skipped.add('pasting');
   }
+  if ((job.slitting_status ?? 'pending') === 'pending') skipped.add('slitting');
   return SECTION_ORDER.filter((s) => !skipped.has(s));
 }
 

@@ -8,6 +8,7 @@ const WASTAGE_SECTIONS: ProductionSection[] = [
   'aqua',
   'punching',
   'pasting',
+  'slitting',
   'coating',
   'final_cutting',
 ];

@@ -131,6 +131,29 @@ payment (they come back empty), and the screens hide them. Without
 choice; a new order is saved unpriced for an admin to fill in before it is
 invoiced or a purchase order is placed.
 
+### Enquiries, stage routes and delivery
+
+* **Enquiries.** On a sales order list, **New Order** and **Enquiry** are separate
+  buttons for the same form. An enquiry is stage 0: it is listed under
+  **Sales → Enquiries** (not under Sales Orders, billing or the dashboard totals)
+  until **Convert to Order** turns it into a draft order, which is then confirmed
+  as usual. A new order starts with Order Received Date = today and
+  To Deliver By = 10 days later.
+* **Stage routes.** A job whose description contains "carton" goes through
+  Printing, Punching, Pasting, Packing, Transport. One containing "blister" goes
+  through Printing, Punching, Lamination, Slitting, Coating, Final Cutting
+  (the "cutting" step), Packing, Transport. Other jobs follow the choices on
+  the order, and only show Slitting once it has been started. Slitting takes
+  quantity in, wastage and net quantity, like every other stage. A stage is set to
+  **In Progress** or **Completed**.
+* **Delivery.** When Transport is completed the job card is Printed and appears
+  under **Sales → Delivery** until **Mark Delivered** is pressed.
+* Order and job card lists run oldest registration date first.
+* **Google Form search** takes a phone number, customer name or company name.
+  Name search through the sheet needs `google-forms-bridge/Code.gs` re-deployed
+  (Apps Script: Deploy, Manage deployments, edit, New version). Without it,
+  customers on file are still found by name and looked up by their phone number.
+
 ### Production stages
 
 Users are assigned production stages (printing, UV, lamination, ... transport)

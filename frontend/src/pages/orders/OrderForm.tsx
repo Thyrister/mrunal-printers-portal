@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Card, Checkbox, Form, Input, InputNumber, Button, Typography, Row, Col, Select, DatePicker, message, Spin, Drawer, Space, Grid, Table, Divider, Tag, Radio } from 'antd';
-import { NodeIndexOutlined, DeleteOutlined, PlusOutlined, FileTextOutlined } from '@ant-design/icons';
+import { NodeIndexOutlined, DeleteOutlined, PlusOutlined, FileTextOutlined, SwapRightOutlined } from '@ant-design/icons';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ordersApi, type OrderCreatePayload } from '../../api/orders';
@@ -19,14 +19,32 @@ import OrderPipeline from '../../components/OrderPipeline';
 import DropdownAutoComplete from '../../components/DropdownAutoComplete';
 import DropdownCheckboxGroup from '../../components/DropdownCheckboxGroup';
 import dayjs from 'dayjs';
+import { notifyMissingFields } from '../../utils/formValidation';
 
 const DEFAULT_GST_RATE = 18;
+// A new order is received today and is due this many days later, unless changed.
+const DEFAULT_DELIVERY_DAYS = 10;
 const BILLING_CHOICES: { value: BillingOption; label: string }[] = [
   { value: 'with_gst', label: 'With GST' },
   { value: 'without_gst', label: 'Without GST' },
 ];
 
 const { useBreakpoint } = Grid;
+
+// Field names as shown on screen, for the "please fill in" message.
+const FIELD_LABELS: Record<string, string> = {
+  customer_id: 'Customer / Company',
+  supplier_id: 'Supplier',
+  order_date: 'Date',
+  job_name: 'Job Name',
+  qty: 'Order QTY',
+  printing: 'Printing',
+  surface_finishing: 'Surface and Finishing',
+  punching: 'Punching',
+  pasting: 'Pasting',
+  billing_options: 'Billing',
+  gst_rate: 'GST %',
+};
 
 type PurchaseLine = {
   key: string;
@@ -45,7 +63,7 @@ const toPurchaseLines = (order: Order): PurchaseLine[] =>
     unit_price: Number(it.unit_price),
   }));
 
-function buildOrderPayload(values: any, purchaseLines: PurchaseLine[]): OrderCreatePayload {
+function buildOrderPayload(values: any, purchaseLines: PurchaseLine[], enquiry = false): OrderCreatePayload {
   const isPurchase = values.order_type === 'purchase';
   const items = isPurchase
     ? purchaseLines.map((l) => ({
@@ -57,6 +75,7 @@ function buildOrderPayload(values: any, purchaseLines: PurchaseLine[]): OrderCre
     : [];
   return {
     order_type: values.order_type,
+    ...(enquiry && !isPurchase ? { enquiry: true } : {}),
     customer_id: !isPurchase ? values.customer_id : null,
     supplier_id: isPurchase ? values.supplier_id : null,
     order_date: values.order_date.toISOString(),
@@ -94,6 +113,8 @@ export default function OrderForm() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const typeParam = searchParams.get('type');
+  // ?type=enquiry is the Enquiries side of Sales: same form, saved as an enquiry.
+  const isEnquiryParam = typeParam === 'enquiry';
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
   const { can } = useAuth();
@@ -107,7 +128,7 @@ export default function OrderForm() {
   const loadedPayload = useRef<Record<string, unknown> | null>(null);
 
   // Google Form lookup (new sales orders only)
-  const [phoneQuery, setPhoneQuery] = useState('');
+  const [searchText, setSearchText] = useState('');
   const [formLookup, setFormLookup] = useState<FormLookup | null>(null);
   const [formLookupLoading, setFormLookupLoading] = useState(false);
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
@@ -174,16 +195,21 @@ export default function OrderForm() {
 
   const watchedType: 'sale' | 'purchase' | undefined = Form.useWatch('order_type', form);
   const orderType = watchedType || 'sale';
+  // An enquiry is a sales order that has not been taken forward yet.
+  const isEnquiry = orderType === 'sale' && (isEdit ? order?.status === 'enquiry' : isEnquiryParam);
+  const listType = isEnquiry ? 'enquiry' : orderType;
+  const noun = isEnquiry ? 'Enquiry' : 'Order';
 
   // The sidebar tells Sales Orders and Purchase Orders apart by ?type=, so keep
   // it in step with the form. Covers every way in (notification links, the
   // dashboard, switching Type on a new order), not just the order list.
   useEffect(() => {
     if (!watchedType || (isEdit && !order)) return;
-    if (typeParam !== watchedType) {
-      setSearchParams((p) => { p.set('type', watchedType); return p; }, { replace: true });
+    const wanted = watchedType === 'sale' && (isEnquiryParam || order?.status === 'enquiry') ? 'enquiry' : watchedType;
+    if (typeParam !== wanted) {
+      setSearchParams((p) => { p.set('type', wanted); return p; }, { replace: true });
     }
-  }, [watchedType, typeParam, isEdit, order, setSearchParams]);
+  }, [watchedType, typeParam, isEnquiryParam, isEdit, order, setSearchParams]);
   const qty = Form.useWatch('qty', form) || 0;
   const jobDescription = Form.useWatch('job_description', form);
   const billingOptions: BillingOption[] = Form.useWatch('billing_options', form) || [];
@@ -236,6 +262,7 @@ export default function OrderForm() {
         deliver_by_date: order.deliver_by_date ? dayjs(order.deliver_by_date) : null,
         notes: order.notes,
       });
+      receivedBefore.current = order.received_date ? dayjs(order.received_date) : null;
       const lines = order.order_type === 'purchase' ? toPurchaseLines(order) : [];
       if (order.order_type === 'purchase') setPurchaseLines(lines);
       loadedPayload.current = buildOrderPayload(form.getFieldsValue(true), lines) as unknown as Record<string, unknown>;
@@ -284,6 +311,8 @@ export default function OrderForm() {
   // (or empty) can be refilled from another submission; one the user has typed
   // over is left alone, so a lookup never replaces a quantity they entered.
   const filledFromForm = useRef<Record<string, unknown>>({});
+  // The received date as last set, to tell whether the delivery date still follows it.
+  const receivedBefore = useRef<dayjs.Dayjs | null>(dayjs());
 
   const applySubmission = (s: FormSubmission) => {
     setSelectedRow(s.row);
@@ -306,6 +335,7 @@ export default function OrderForm() {
         kept.push(label);
       }
     }
+    if (s.customer_id) patch.customer_id = s.customer_id;
     form.setFieldsValue(patch);
     if (kept.length > 0) {
       message.info(`Kept the ${kept.join(', ')} you already entered. Clear a field to fill it from the form.`);
@@ -317,13 +347,14 @@ export default function OrderForm() {
       message.warning('Google Form lookup is only available for sales orders');
       return;
     }
-    if (phoneQuery.replace(/\D/g, '').length < 10) {
-      message.warning('Enter the 10-digit customer phone number');
+    const text = searchText.trim();
+    if (text.length < 2) {
+      message.warning('Enter a phone number, customer name or company name');
       return;
     }
     setFormLookupLoading(true);
     try {
-      const result = await googleFormsApi.lookup(phoneQuery);
+      const result = await googleFormsApi.lookup(text);
       setFormLookup(result);
       setSelectedRow(null);
       if (result.customer) {
@@ -337,7 +368,7 @@ export default function OrderForm() {
             : `Found ${result.submissions.length} submissions. Filled from the latest.`,
         );
       } else {
-        message.info('No Google Form submission found for this phone number');
+        message.info('No Google Form submission found for this search');
       }
     } catch (e: any) {
       setFormLookup(null);
@@ -353,7 +384,8 @@ export default function OrderForm() {
         ? ordersApi.update(Number(id), payload, pickBase(loadedPayload.current, payload))
         : ordersApi.create(payload),
     onSuccess: async (saved: Order, vars) => {
-      message.success(isEdit ? 'Order updated' : 'Order created. You can now upload attachments below.');
+      const what = saved.status === 'enquiry' ? 'Enquiry' : 'Order';
+      message.success(isEdit ? `${what} #${saved.order_number} updated` : `${what} #${saved.order_number} created`);
       if (!isEdit && vars.artworkIds.length > 0) {
         try {
           const files = await googleFormsApi.importArtwork(saved.id, vars.artworkIds);
@@ -371,18 +403,37 @@ export default function OrderForm() {
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
       queryClient.invalidateQueries({ queryKey: ['job'] });
       queryClient.invalidateQueries({ queryKey: ['order-linked-job'] });
-      if (isEdit) {
-        navigate(`/orders?type=${saved.order_type}`);
-      } else {
-        // Go to the new order's details page so user can upload attachments and view pipeline
-        navigate(`/orders/${saved.id}/edit?type=${saved.order_type}`);
-      }
+      // Back to the list, so it is clear the change was saved.
+      navigate(`/orders?type=${saved.status === 'enquiry' ? 'enquiry' : saved.order_type}`);
     },
     onError: (e: any) => {
       if (handleEditConflict(e, () => queryClient.invalidateQueries({ queryKey: ['order', id] }))) return;
       message.error(e.response?.data?.detail || 'Failed to save');
     },
   });
+
+  // Moving the received date moves the delivery date with it, as long as the
+  // delivery date is still the one worked out from the received date.
+  const convertMut = useMutation({
+    mutationFn: ordersApi.convert,
+    onSuccess: (converted: Order) => {
+      message.success(`Enquiry #${converted.order_number} is now a draft order. Confirm it from the Sales Orders list.`);
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['order'] });
+      navigate('/orders?type=sale');
+    },
+    onError: (e: any) => message.error(e.response?.data?.detail || 'Failed to convert the enquiry'),
+  });
+
+  const onValuesChange = (changed: Record<string, any>, all: Record<string, any>) => {
+    if (!('received_date' in changed) || !changed.received_date) return;
+    const previous = receivedBefore.current;
+    receivedBefore.current = changed.received_date;
+    const due = all.deliver_by_date;
+    if (!due || (previous && dayjs(due).isSame(dayjs(previous).add(DEFAULT_DELIVERY_DAYS, 'day'), 'day'))) {
+      form.setFieldValue('deliver_by_date', dayjs(changed.received_date).add(DEFAULT_DELIVERY_DAYS, 'day'));
+    }
+  };
 
   const onFinish = (values: any) => {
     const isPurchase = values.order_type === 'purchase';
@@ -433,7 +484,7 @@ export default function OrderForm() {
 
     saveMut.mutate({
       artworkIds: isEdit ? [] : selectedArtworkIds,
-      payload: buildOrderPayload(values, purchaseLines),
+      payload: buildOrderPayload(values, purchaseLines, !isEdit && isEnquiry),
     });
   };
 
@@ -442,7 +493,7 @@ export default function OrderForm() {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-        <Typography.Title level={4} style={{ margin: 0 }}>{isEdit ? 'Order/Enquiry Details' : 'New Order/Enquiry'}</Typography.Title>
+        <Typography.Title level={4} style={{ margin: 0 }}>{isEdit ? `${noun} Details` : `New ${noun}`}</Typography.Title>
         {isEdit && order && (
           <Space wrap>
             {order.print_job_id && can('jobs.view_all') && (
@@ -455,6 +506,11 @@ export default function OrderForm() {
                 Create Job Card
               </Button>
             )}
+            {order.status === 'enquiry' && canManage && (
+              <Button type="primary" icon={<SwapRightOutlined />} loading={convertMut.isPending} onClick={() => convertMut.mutate(order.id)}>
+                Convert to Order
+              </Button>
+            )}
             <Button icon={<NodeIndexOutlined />} onClick={() => setPipelineOpen(true)}>
               View Order Pipeline
             </Button>
@@ -464,7 +520,7 @@ export default function OrderForm() {
 
       {!isEdit && (
         <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
-          Tip: Save the order first, then you can upload PDFs / images and view the production pipeline.
+          Tip: After saving, open the {noun.toLowerCase()} from the list to upload PDFs / images and view the production pipeline.
         </Typography.Paragraph>
       )}
 
@@ -472,18 +528,18 @@ export default function OrderForm() {
         <Card size="small" title="Fill from Google Form" style={{ marginBottom: 12 }}>
           <Space direction="vertical" style={{ width: '100%' }} size="small">
             <Input.Search
-              placeholder="Customer phone number"
-              value={phoneQuery}
-              onChange={(e) => setPhoneQuery(e.target.value)}
+              placeholder="Phone number, customer name or company name"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
               onSearch={lookupForm}
               loading={formLookupLoading}
               enterButton="Find order form"
               allowClear
-              style={{ maxWidth: 420 }}
+              style={{ maxWidth: 520 }}
             />
             {formLookup && formLookup.submissions.length > 1 && (
               <Select
-                style={{ maxWidth: 420 }}
+                style={{ maxWidth: 520 }}
                 value={selectedRow ?? undefined}
                 onChange={(row: number) => {
                   const s = formLookup.submissions.find((x) => x.row === row);
@@ -491,15 +547,18 @@ export default function OrderForm() {
                 }}
                 options={formLookup.submissions.map((s) => ({
                   value: s.row,
-                  label: `${s.submitted_at ? dayjs(s.submitted_at).format('DD MMM YYYY HH:mm') : 'Submission'} - ${s.job_name ?? 'no job name'}`,
+                  label: `${s.submitted_at ? dayjs(s.submitted_at).format('DD MMM YYYY HH:mm') : 'Submission'} - ${s.job_name ?? 'no job name'}${s.company || s.name ? ` (${[s.name, s.company].filter(Boolean).join(' / ')})` : ''}`,
                 }))}
               />
             )}
             {formLookup && formLookup.customer && (
               <Alert type="success" showIcon message={`Customer matched: ${formLookup.customer.name}${formLookup.customer.company_name ? ` / ${formLookup.customer.company_name}` : ''}`} />
             )}
-            {formLookup && !formLookup.customer && formLookup.submissions.length > 0 && (
-              <Alert type="warning" showIcon message="No customer has this phone number yet. Pick the customer below, or add them first." />
+            {formLookup && !formLookup.customer && formLookup.customers.length > 1 && (
+              <Alert type="info" showIcon message={`${formLookup.customers.length} customers match. Each submission fills in its own customer; otherwise pick the customer below.`} />
+            )}
+            {formLookup && !formLookup.customer && formLookup.customers.length <= 1 && formLookup.submissions.length > 0 && !formLookup.submissions.some((s) => s.customer_id) && (
+              <Alert type="warning" showIcon message="No customer on file matches this search. Pick the customer below, or add them first." />
             )}
             {selectedSubmission && (
               <Space wrap size="small">
@@ -518,7 +577,7 @@ export default function OrderForm() {
       )}
 
       <Card>
-        <Form form={form} layout="vertical" initialValues={{ order_type: typeParam === 'purchase' ? 'purchase' : 'sale', order_date: dayjs(), surface_finishing: [], punching: [], pasting: [], hsl_coating: [], billing_options: [], gst_rate: DEFAULT_GST_RATE }} onFinish={onFinish} disabled={!canManage}>
+        <Form form={form} layout="vertical" initialValues={{ order_type: typeParam === 'purchase' ? 'purchase' : 'sale', order_date: dayjs(), received_date: dayjs(), deliver_by_date: dayjs().add(DEFAULT_DELIVERY_DAYS, 'day'), surface_finishing: [], punching: [], pasting: [], hsl_coating: [], billing_options: [], gst_rate: DEFAULT_GST_RATE }} onValuesChange={onValuesChange} onFinish={onFinish} onFinishFailed={notifyMissingFields(FIELD_LABELS)} disabled={!canManage}>
           <Form.Item name="order_type" hidden>
             <Input />
           </Form.Item>
@@ -683,9 +742,10 @@ export default function OrderForm() {
               <Form.Item
                 name="pasting"
                 label={<span style={{ fontWeight: 700, fontSize: 16 }}>Pasting</span>}
-                rules={[{ required: true, type: 'array', min: 1, message: `Select at least one option, or "${NONE_LABEL}"` }]}
+                extra="Choose one option."
+                rules={[{ required: true, type: 'array', min: 1, message: `Select one option, or "${NONE_LABEL}"` }]}
               >
-                <DropdownCheckboxGroup category="pasting" withNone />
+                <DropdownCheckboxGroup category="pasting" withNone single />
               </Form.Item>
               <Form.Item
                 name="hsl_coating"
@@ -914,10 +974,10 @@ export default function OrderForm() {
           </Row>
 
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <Button disabled={false} onClick={() => navigate(`/orders?type=${orderType}`)}>{canManage ? 'Cancel' : 'Back'}</Button>
+            <Button disabled={false} onClick={() => navigate(`/orders?type=${listType}`)}>{canManage ? 'Cancel' : 'Back'}</Button>
             {canManage && (
             <Button type="primary" htmlType="submit" loading={saveMut.isPending}>
-              {isEdit ? 'Update Order' : 'Create Order'}
+              {isEdit ? `Update ${noun}` : `Create ${noun}`}
             </Button>
             )}
           </div>

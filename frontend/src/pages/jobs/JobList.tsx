@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Table, Button, Input, Card, Typography, Space, Select, Tag, message, Tooltip, Progress, Grid, List, Tabs, Badge, Empty } from 'antd';
-import { PlusOutlined, SearchOutlined, EditOutlined, EyeOutlined, FilePdfOutlined, PlayCircleOutlined, CarOutlined, CloseCircleOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined, EditOutlined, EyeOutlined, FilePdfOutlined, PlayCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { jobsApi } from '../../api/jobs';
@@ -49,9 +49,7 @@ const nextStatus: Record<string, { status: string; icon: React.ReactNode; label:
     // to PRINTED when Transport section is marked completed inside the job.
     { status: 'cancelled', icon: <CloseCircleOutlined />, label: 'Cancel' },
   ],
-  printed: [
-    { status: 'delivered', icon: <CarOutlined />, label: 'Deliver' },
-  ],
+  // A printed job card waits on the Delivery page until it is delivered.
 };
 
 export default function JobList() {

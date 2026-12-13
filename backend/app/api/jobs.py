@@ -108,7 +108,7 @@ async def list_jobs(
     total = (await db.execute(select(func.count(Order.id)).where(*conds))).scalar() or 0
     results = await db.execute(
         select(Order).where(*conds)
-        .order_by(Order.job_date.desc().nullslast(), Order.id.desc())
+        .order_by(Order.job_date.asc().nullslast(), Order.id.asc())  # oldest registration first
         .offset((page - 1) * page_size)
         .limit(page_size)
     )

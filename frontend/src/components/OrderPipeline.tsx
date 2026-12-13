@@ -66,6 +66,7 @@ function deriveCurrentIndex(order: Order, job?: PrintJob | null): number {
       | 'coating_status'
       | 'punching_status'
       | 'pasting_status'
+      | 'slitting_status'
       | 'final_cutting_status'
       | 'packing_status'
       | 'transport_status';
@@ -76,6 +77,7 @@ function deriveCurrentIndex(order: Order, job?: PrintJob | null): number {
       { key: 'pasting_status', idx: 6 },
       { key: 'punching_status', idx: 6 },
       { key: 'coating_status', idx: 5 },
+      { key: 'slitting_status', idx: 5 },
       { key: 'aqua_status', idx: 5 },
       { key: 'lamination_status', idx: 5 },
       { key: 'uv_status', idx: 5 },

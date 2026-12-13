@@ -18,12 +18,19 @@ from types import SimpleNamespace
 import sqlalchemy as sa
 from alembic import op
 
-from app.domain.production import PRODUCTION_SECTIONS, current_stage
+from app.domain.production import current_stage
 
 revision = "033"
 down_revision = "032"
 branch_labels = None
 depends_on = None
+
+# The stages that existed at this revision. Frozen here so that adding a stage
+# later does not change what this migration does (later migrations add theirs).
+PRODUCTION_SECTIONS = (
+    "printing", "uv", "lamination", "aqua", "punching", "pasting",
+    "coating", "final_cutting", "packing", "transport",
+)
 
 ORDER_STATUSES = ("draft", "confirmed", "completed", "cancelled", "placed", "received")
 JOB_STATUSES = ("created", "in_production", "printed", "delivered", "cancelled")

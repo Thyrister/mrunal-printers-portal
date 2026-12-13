@@ -17,6 +17,7 @@ PRODUCTION_SECTIONS: tuple[str, ...] = (
     "aqua",
     "punching",
     "pasting",
+    "slitting",
     "coating",
     "final_cutting",
     "packing",
@@ -30,6 +31,7 @@ WASTAGE_SECTIONS: tuple[str, ...] = (
     "aqua",
     "punching",
     "pasting",
+    "slitting",
     "coating",
     "final_cutting",
 )
@@ -42,6 +44,7 @@ STAGE_FIELDS: dict[str, tuple[str | None, str | None, str | None]] = {
     "aqua": ("aqua_qty", "aqua_wastage", "aqua_net_qty"),
     "punching": ("punching_qty", "punching_wastage", "punching_net_qty"),
     "pasting": ("pasting_qty", "pasting_wastage", "pasting_net_qty"),
+    "slitting": ("slitting_qty", "slitting_wastage", "slitting_net_qty"),
     "coating": ("coating_qty", "coating_wastage", "coating_net_qty"),
     "final_cutting": (None, "final_cutting_wastage", "final_qty"),
     "packing": ("packing_qty", None, None),
@@ -54,6 +57,7 @@ STAGE_OUTPUT: dict[str, str] = {
     "aqua": "aqua_net_qty",
     "punching": "punching_net_qty",
     "pasting": "pasting_net_qty",
+    "slitting": "slitting_net_qty",
     "coating": "coating_net_qty",
     "final_cutting": "ready_qty",
 }
@@ -70,6 +74,7 @@ SECTION_COMPLETION_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "aqua": ("aqua_qty", "aqua_wastage", "aqua_net_qty"),
     "punching": ("punching_qty", "punching_wastage", "punching_net_qty"),
     "pasting": ("pasting_qty", "pasting_wastage", "pasting_net_qty"),
+    "slitting": ("slitting_qty", "slitting_wastage", "slitting_net_qty"),
     "coating": ("coating_qty", "coating_wastage", "coating_net_qty"),
     "final_cutting": ("final_cutting_wastage", "final_qty"),
     "packing": ("packing_qty",),
@@ -86,12 +91,36 @@ def section_status(order: "Order", section: str) -> str:
     return getattr(order, f"{section}_status", None) or "pending"
 
 
+# Job descriptions with a fixed route through production. Whatever the order
+# ticked under Surface and Finishing or Pasting, these jobs go through exactly
+# these stages, in this order. Final Cutting is the "cutting" step.
+CARTON_FLOW: tuple[str, ...] = ("printing", "punching", "pasting", "packing", "transport")
+BLISTER_CARD_FLOW: tuple[str, ...] = (
+    "printing", "punching", "lamination", "slitting", "coating", "final_cutting", "packing", "transport",
+)
+
+
+def product_flow(job_description: str | None) -> tuple[str, ...] | None:
+    """The fixed production route for a carton or a blister card, or None for
+    any other job (Job Work, ...), whose stages follow the order's choices."""
+    text = (job_description or "").strip().lower()
+    if "carton" in text:
+        return CARTON_FLOW
+    if "blister" in text:
+        return BLISTER_CARD_FLOW
+    return None
+
+
 def active_sections(order: "Order") -> tuple[str, ...]:
     """Production sections this order's job card goes through.
 
-    UV/Drip, Lamination and Aqua each appear only when ticked on the order;
-    Pasting only when pasting options were selected. A section already started
-    remains visible."""
+    Cartons and blister cards follow their fixed route (``product_flow``).
+    For other jobs, UV/Drip, Lamination and Aqua each appear only when ticked on
+    the order, Pasting only when pasting was selected, and Slitting only once it
+    has been started. A section already started remains visible."""
+    flow = product_flow(getattr(order, "job_description", None))
+    if flow is not None:
+        return flow
     chosen = [v for v in (order.surface_finishing or []) if v != "none"]
     skipped: set[str] = set()
     for section, finish in (("uv", "uv_drip"), ("lamination", "lamination"), ("aqua", "aqua")):
@@ -99,6 +128,8 @@ def active_sections(order: "Order") -> tuple[str, ...]:
             skipped.add(section)
     if not [v for v in (order.pasting or []) if v != "none"] and section_status(order, "pasting") == "pending":
         skipped.add("pasting")
+    if section_status(order, "slitting") == "pending":
+        skipped.add("slitting")
     return tuple(s for s in PRODUCTION_SECTIONS if s not in skipped)
 
 

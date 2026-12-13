@@ -71,6 +71,7 @@ async def public_track(token: str, db: AsyncSession = Depends(get_db)):
             "aqua": "Aqua",
             "punching": "Punching",
             "pasting": "Pasting",
+            "slitting": "Slitting",
             "coating": "Coating",
             "final_cutting": "Final Cutting",
             "packing": "Type of Packing",

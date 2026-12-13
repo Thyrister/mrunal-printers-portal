@@ -6,6 +6,7 @@ import { inventoryApi } from '../../api/inventory';
 import { useAuth } from '../../context/AuthContext';
 import type { Material, MaterialPurchase, MaterialDistribution, StockMovementKind } from '../../types';
 import dayjs from 'dayjs';
+import { notifyMissingFields } from '../../utils/formValidation';
 
 const MOVEMENT_LABELS: Record<StockMovementKind, string> = {
   opening: 'Opening balance',
@@ -273,7 +274,7 @@ export default function Inventory() {
         onOk={() => addForm.submit()}
         confirmLoading={addMut.isPending}
       >
-        <Form form={addForm} layout="vertical" onFinish={(v) => addMut.mutate(v)}>
+        <Form form={addForm} layout="vertical" onFinish={(v) => addMut.mutate(v)} onFinishFailed={notifyMissingFields()}>
           <Form.Item name="name" label="Material Name" rules={[{ required: true }]}>
             <Input placeholder="e.g. Duplex, Film, Gum" />
           </Form.Item>
@@ -322,7 +323,7 @@ export default function Inventory() {
           form={purchaseForm}
           layout="vertical"
           initialValues={{ purchase_date: dayjs() }}
-          onFinish={(v) => purchaseMut.mutate({ id: purchaseModal!.id, data: v })}
+          onFinish={(v) => purchaseMut.mutate({ id: purchaseModal!.id, data: v })} onFinishFailed={notifyMissingFields()}
           onValuesChange={(changed) => {
             if ('quantity' in changed || 'unit_cost' in changed) {
               const qty = purchaseForm.getFieldValue('quantity') || 0;
@@ -368,7 +369,7 @@ export default function Inventory() {
         <Form
           form={adjustForm}
           layout="vertical"
-          onFinish={(v) => adjustMut.mutate({ id: adjustModal!.id, data: v })}
+          onFinish={(v) => adjustMut.mutate({ id: adjustModal!.id, data: v })} onFinishFailed={notifyMissingFields()}
         >
           <Form.Item name="adjustment_type" label="Type" rules={[{ required: true }]}>
             <Select options={[{ label: 'Add (+)', value: '+' }, { label: 'Remove (-)', value: '-' }]} />

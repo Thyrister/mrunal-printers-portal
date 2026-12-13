@@ -14,6 +14,9 @@ from app.models.user import User
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
+# Cancelled orders and enquiries do not count towards sales or purchases.
+NOT_COUNTED = (OrderStatus.CANCELLED, OrderStatus.ENQUIRY)
+
 
 @router.get("/summary")
 async def dashboard_summary(db: AsyncSession = Depends(get_db), user: User = Depends(require_permission("dashboard.view"))):
@@ -24,28 +27,28 @@ async def dashboard_summary(db: AsyncSession = Depends(get_db), user: User = Dep
     # Month sales
     month_sales_q = await db.execute(
         select(func.coalesce(func.sum(Order.total), 0))
-        .where(Order.order_type == OrderType.SALE, Order.status != OrderStatus.CANCELLED, Order.order_date >= month_start)
+        .where(Order.order_type == OrderType.SALE, Order.status.notin_(NOT_COUNTED), Order.order_date >= month_start)
     )
     month_sales = float(month_sales_q.scalar() or 0)
 
     # Month purchases
     month_purchases_q = await db.execute(
         select(func.coalesce(func.sum(Order.total), 0))
-        .where(Order.order_type == OrderType.PURCHASE, Order.status != OrderStatus.CANCELLED, Order.order_date >= month_start)
+        .where(Order.order_type == OrderType.PURCHASE, Order.status.notin_(NOT_COUNTED), Order.order_date >= month_start)
     )
     month_purchases = float(month_purchases_q.scalar() or 0)
 
     # Year sales
     year_sales_q = await db.execute(
         select(func.coalesce(func.sum(Order.total), 0))
-        .where(Order.order_type == OrderType.SALE, Order.status != OrderStatus.CANCELLED, Order.order_date >= year_start)
+        .where(Order.order_type == OrderType.SALE, Order.status.notin_(NOT_COUNTED), Order.order_date >= year_start)
     )
     year_sales = float(year_sales_q.scalar() or 0)
 
     # Year purchases
     year_purchases_q = await db.execute(
         select(func.coalesce(func.sum(Order.total), 0))
-        .where(Order.order_type == OrderType.PURCHASE, Order.status != OrderStatus.CANCELLED, Order.order_date >= year_start)
+        .where(Order.order_type == OrderType.PURCHASE, Order.status.notin_(NOT_COUNTED), Order.order_date >= year_start)
     )
     year_purchases = float(year_purchases_q.scalar() or 0)
 
@@ -140,12 +143,12 @@ async def sales_by_month(year: int = Query(None), db: AsyncSession = Depends(get
 
         sales = (await db.execute(
             select(func.coalesce(func.sum(Order.total), 0))
-            .where(Order.order_type == OrderType.SALE, Order.status != OrderStatus.CANCELLED, Order.order_date >= m_start, Order.order_date < m_end)
+            .where(Order.order_type == OrderType.SALE, Order.status.notin_(NOT_COUNTED), Order.order_date >= m_start, Order.order_date < m_end)
         )).scalar() or 0
 
         purchases = (await db.execute(
             select(func.coalesce(func.sum(Order.total), 0))
-            .where(Order.order_type == OrderType.PURCHASE, Order.status != OrderStatus.CANCELLED, Order.order_date >= m_start, Order.order_date < m_end)
+            .where(Order.order_type == OrderType.PURCHASE, Order.status.notin_(NOT_COUNTED), Order.order_date >= m_start, Order.order_date < m_end)
         )).scalar() or 0
 
         months.append({
@@ -214,7 +217,7 @@ async def orders_heatmap(
             Order.status,
             func.count(Order.id).label("count"),
         )
-        .where(Order.order_date >= start)
+        .where(Order.order_date >= start, Order.status != OrderStatus.ENQUIRY)
         .group_by(func.date(Order.order_date), Order.status)
         .order_by(func.date(Order.order_date))
     )

@@ -30,7 +30,7 @@ def sale_payload(customer_id: int, **overrides: Any) -> dict:
         "customer_id": customer_id,
         "order_date": ORDER_DATE,
         "job_name": "Paracetamol 10s",
-        "job_description": "Blister card",
+        "job_description": "Job Work",
         "printing": "4+0",
         "printing_front": 4,
         "printing_back": 0,

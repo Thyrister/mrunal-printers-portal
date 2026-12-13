@@ -248,6 +248,8 @@ async def create_order(db: AsyncSession, actor: Actor, data: OrderCreate) -> Ord
             "rate": None, "tax_rate": 0, "billing_options": [],
             "items": [i.model_copy(update={"unit_price": 0}) for i in data.items],
         })
+    if data.enquiry and is_purchase:
+        raise DomainError("Only sales orders can be saved as an enquiry")
     if not is_purchase:
         require_sale_choices(data.printing, data.surface_finishing, data.punching, data.pasting)
     await _require_party(db, data.order_type, data.customer_id, data.supplier_id)
@@ -284,7 +286,7 @@ async def create_order(db: AsyncSession, actor: Actor, data: OrderCreate) -> Ord
         sheet_quantity=sheets_for(data.qty, data.ups) or data.sheet_quantity,
         rate=data.rate,
         tax_rate=tax_rate,
-        status=OrderStatus.DRAFT,
+        status=OrderStatus.ENQUIRY if data.enquiry else OrderStatus.DRAFT,
         notes=data.notes,
         assigned_to=data.assigned_to,
         created_by=actor.user.id,
@@ -302,7 +304,8 @@ async def create_order(db: AsyncSession, actor: Actor, data: OrderCreate) -> Ord
         entity_name=f"Order #{order.order_number}",
         new_values={"order_number": order.order_number, "order_type": data.order_type,
                     "customer_id": data.customer_id, "total": float(order.total)},
-        description=f"Created Order #{order.order_number} ({data.order_type})",
+        description=(f"Created Enquiry #{order.order_number}" if data.enquiry
+                     else f"Created Order #{order.order_number} ({data.order_type})"),
     )
     if data.assigned_to:
         await notify_user(db, data.assigned_to, "Order Assigned",
@@ -377,7 +380,7 @@ async def update_order(db: AsyncSession, actor: Actor, order_id: int, data: Orde
         order.tax_rate = require_billing(billing, tax_rate, purchase=order.order_type == OrderType.PURCHASE)
         order.billing_options = billing
 
-    if data.items is not None and order.status == OrderStatus.DRAFT:
+    if data.items is not None and order.status in (OrderStatus.DRAFT, OrderStatus.ENQUIRY):
         for item in list(order.items):
             await db.delete(item)
         supplier_id = order.supplier_id if order.order_type == OrderType.PURCHASE else None
@@ -408,8 +411,21 @@ def _move(actor: Actor, order: Order, kind: StockMovementKind) -> dict[str, Any]
     return {"kind": kind, "order_id": order.id, "user_id": actor.user.id, "note": f"Order #{order.order_number}"}
 
 
+async def convert_enquiry(db: AsyncSession, actor: Actor, order_id: int) -> Order:
+    """Take an enquiry forward as a new order (a draft), which is then confirmed as usual."""
+    order = await lock_order(db, order_id)
+    if order.status != OrderStatus.ENQUIRY:
+        raise DomainError("Only an enquiry can be converted to an order")
+    workflows.ensure_order_transition(order.order_type, order.status, OrderStatus.DRAFT)
+    order.status = OrderStatus.DRAFT
+    await _audit(db, actor, order, f"Converted Enquiry #{order.order_number} to an order", status="draft")
+    return order
+
+
 async def confirm_order(db: AsyncSession, actor: Actor, order_id: int) -> Order:
     order = await lock_order(db, order_id)
+    if order.status == OrderStatus.ENQUIRY:
+        raise DomainError("Convert the enquiry to an order before confirming it")
     if order.status != OrderStatus.DRAFT:
         raise DomainError("Only draft orders can be confirmed")
     is_purchase = order.order_type == OrderType.PURCHASE

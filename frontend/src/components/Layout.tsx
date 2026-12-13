@@ -18,6 +18,8 @@ import {
   MoonOutlined,
   CloseOutlined,
   FileTextOutlined,
+  QuestionCircleOutlined,
+  CarOutlined,
   HistoryOutlined,
   BarChartOutlined,
   CalculatorOutlined,
@@ -55,6 +57,7 @@ const navSubmenus: NavSubmenu[] = [
     children: [
       { key: '/customers', icon: <TeamOutlined />, label: 'Customers', permission: 'customers.view' },
       { key: '/orders?type=sale', icon: <ShoppingCartOutlined />, label: 'Sales Orders', permission: 'orders.view' },
+      { key: '/orders?type=enquiry', icon: <QuestionCircleOutlined />, label: 'Enquiries', permission: 'orders.view' },
       { key: '/billing', icon: <FileTextOutlined />, label: 'Billing', permission: 'billing.view' },
       { key: '/cost-calculator', icon: <CalculatorOutlined />, label: 'Cost Calculator', permission: 'costing.use' },
     ],
@@ -80,13 +83,15 @@ const leaf = ({ key, icon, label }: NavLeaf) => ({ key, icon, label });
 /** Ant Menu items for the sidebar: only what the user's permissions allow. */
 function buildMenu(can: (p: PermissionKey) => boolean): MenuProps['items'] {
   const allowed = (item: NavLeaf) => !item.permission || can(item.permission);
+  // Completed job cards wait here until they are delivered.
+  const deliveryItem: NavLeaf = { key: '/delivery', icon: <CarOutlined />, label: 'Delivery', permission: 'jobs.view_all' };
   const jobCard = { key: '/jobs', icon: <PrinterOutlined />, label: can('jobs.view_all') ? 'Job Card' : 'My Job Cards' };
   const items: NonNullable<MenuProps['items']> = [];
   if (allowed(dashboardItem)) items.push(leaf(dashboardItem));
   for (const m of navSubmenus) {
     // Job cards sit with Sales for everyone who can open them.
     const children: NavLeaf[] = m.key === 'sales'
-      ? [...m.children.slice(0, 2), jobCard, ...m.children.slice(2)]
+      ? [...m.children.slice(0, 3), jobCard, deliveryItem, ...m.children.slice(3)]
       : m.children;
     const visible = children.filter(allowed).map(leaf);
     if (visible.length === 0) continue;
@@ -109,6 +114,7 @@ function buildMenu(can: (p: PermissionKey) => boolean): MenuProps['items'] {
 const allNavKeys: string[] = [
   dashboardItem.key,
   '/jobs',
+  '/delivery',
   ...navSubmenus.flatMap((m) => m.children.map((c) => c.key)),
   inventoryItem.key,
   ...toolItems.map((a) => a.key),

@@ -44,6 +44,13 @@ def _check_choices(values: list[str]) -> list[str]:
     return cleaned
 
 
+def _check_single(values: list[str], label: str) -> list[str]:
+    """A choice where exactly one option may be picked (or "None of the above")."""
+    if len(values) > 1:
+        raise ValueError(f"Select only one option for {label}")
+    return values
+
+
 # Billing choices on a sales order. "with_gst" bills at the GST percentage
 # entered on the order and prints the bank details; "without_gst" bills the
 # plain amount.
@@ -160,6 +167,8 @@ class OrderCreate(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
     assigned_to: int | None = None
     items: list[OrderItemCreate] = []
+    # A sales enquiry: saved as an enquiry, to be converted to an order later.
+    enquiry: bool = False
 
     @field_validator("surface_finishing")
     @classmethod
@@ -170,6 +179,11 @@ class OrderCreate(BaseModel):
     @classmethod
     def choices_known(cls, values: list[str]) -> list[str]:
         return _check_choices(values)
+
+    @field_validator("pasting")
+    @classmethod
+    def pasting_single(cls, values: list[str]) -> list[str]:
+        return _check_single(values, "Pasting")
 
     @field_validator("billing_options")
     @classmethod
@@ -217,6 +231,11 @@ class OrderUpdate(BaseModel):
     @classmethod
     def choices_known(cls, values: list[str] | None) -> list[str] | None:
         return None if values is None else _check_choices(values)
+
+    @field_validator("pasting")
+    @classmethod
+    def pasting_single(cls, values: list[str] | None) -> list[str] | None:
+        return None if values is None else _check_single(values, "Pasting")
 
     @field_validator("billing_options")
     @classmethod

@@ -1,4 +1,4 @@
-import { Checkbox } from 'antd';
+import { Checkbox, Radio } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import api from '../api/client';
 import type { DropdownOption } from '../types';
@@ -11,10 +11,12 @@ interface Props {
   disabled?: boolean;
   /** Add a "None of the above" choice that excludes every other one. */
   withNone?: boolean;
+  /** Pick exactly one choice (radio buttons). The value is still a list, holding that one choice. */
+  single?: boolean;
 }
 
 /** Checkbox list whose choices come from Settings → Dropdown Options. */
-export default function DropdownCheckboxGroup({ category, value, onChange, disabled, withNone }: Props) {
+export default function DropdownCheckboxGroup({ category, value, onChange, disabled, withNone, single }: Props) {
   const { data } = useQuery({
     queryKey: ['dropdown-opts', category],
     queryFn: () => api.get<DropdownOption[]>(`/settings/dropdowns/${category}`).then((r) => r.data),
@@ -29,6 +31,18 @@ export default function DropdownCheckboxGroup({ category, value, onChange, disab
     // "None of the above" always comes last.
     ...(withNone ? [{ label: NONE_LABEL, value: NONE_VALUE }] : []),
   ];
+
+  if (single) {
+    return (
+      <Radio.Group
+        options={options}
+        value={selected[0]}
+        onChange={(e) => onChange?.([e.target.value as string])}
+        disabled={disabled}
+        style={{ fontSize: 15 }}
+      />
+    );
+  }
 
   return (
     <Checkbox.Group

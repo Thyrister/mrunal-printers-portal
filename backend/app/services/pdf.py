@@ -119,7 +119,7 @@ def generate_job_card_pdf(job) -> bytes:
     kv_row([('Paper Type', _v(job.paper_type)), ('Printing Size', _v(job.printing_size))],
            [w * 0.15, w * 0.35, w * 0.17, w * 0.33])
     kv_row([
-        ('Full Size', _v(getattr(job, 'full_size', None) or job_size)),
+        ('Job Size', _v(getattr(job, 'full_size', None) or job_size)),
         ('Sheet Qty', _v(getattr(job, 'sheet_quantity', None), 'int')),
         ('Wastage Allowance', _v(getattr(job, 'wastage_allowance', None), 'int')),
     ], [w * 0.12, w * 0.2, w * 0.12, w * 0.2, w * 0.2, w * 0.16])
@@ -197,14 +197,15 @@ def generate_job_card_pdf(job) -> bytes:
     surface_section('aqua', 'AQUA', [[('Chemical CONSUMPTION in Ltr', _v(getattr(job, 'aqua', None)))]])
 
     # ── PUNCHING ──
-    section_header('PUNCHING')
-    kv_row([
-        ('QTY', _v(getattr(job, 'punching_qty', None), 'int')),
-        ('Wastage', _v(getattr(job, 'punching_wastage', None), 'int')),
-        ('Net QTY', _v(getattr(job, 'punching_net_qty', None), 'int')),
-    ])
-    if job.punching:
-        kv_row([('Punching', _display_choices(job.punching))], [w * 0.15, w * 0.85])
+    if 'punching' in active:
+        section_header('PUNCHING')
+        kv_row([
+            ('QTY', _v(getattr(job, 'punching_qty', None), 'int')),
+            ('Wastage', _v(getattr(job, 'punching_wastage', None), 'int')),
+            ('Net QTY', _v(getattr(job, 'punching_net_qty', None), 'int')),
+        ])
+        if job.punching:
+            kv_row([('Punching', _display_choices(job.punching))], [w * 0.15, w * 0.85])
 
     # ── PASTING ──
     if 'pasting' in active:
@@ -217,33 +218,44 @@ def generate_job_card_pdf(job) -> bytes:
         if job.pasting:
             kv_row([('Pasting', _display_choices(job.pasting))], [w * 0.15, w * 0.85])
 
-    # ── COATING ──
-    section_header('COATING')
-    kv_row([
-        ('QTY', _v(getattr(job, 'coating_qty', None), 'int')),
-        ('Wastage', _v(getattr(job, 'coating_wastage', None), 'int')),
-        ('Net QTY', _v(getattr(job, 'coating_net_qty', None), 'int')),
-    ])
-    if coating_needs_thinner(getattr(job, 'hsl_coating', None)):
+    # ── SLITTING ──
+    if 'slitting' in active:
+        section_header('SLITTING')
         kv_row([
-            ('Coating', _v(getattr(job, 'coating_type', None))),
-            ('Thinner CONSUMPTION in Ltr', _v(getattr(job, 'thinner', None))),
+            ('QTY', _v(getattr(job, 'slitting_qty', None), 'int')),
+            ('Wastage', _v(getattr(job, 'slitting_wastage', None), 'int')),
+            ('Net QTY', _v(getattr(job, 'slitting_net_qty', None), 'int')),
         ])
-    else:
-        # Water based coating: just the coating type, no thinner.
-        kv_row([('Coating', _v(getattr(job, 'coating_type', None)))], [doc.width * 0.15, doc.width * 0.85])
+
+    # ── COATING ──
+    if 'coating' in active:
+        section_header('COATING')
+        kv_row([
+            ('QTY', _v(getattr(job, 'coating_qty', None), 'int')),
+            ('Wastage', _v(getattr(job, 'coating_wastage', None), 'int')),
+            ('Net QTY', _v(getattr(job, 'coating_net_qty', None), 'int')),
+        ])
+        if coating_needs_thinner(getattr(job, 'hsl_coating', None)):
+            kv_row([
+                ('Coating', _v(getattr(job, 'coating_type', None))),
+                ('Thinner CONSUMPTION in Ltr', _v(getattr(job, 'thinner', None))),
+            ])
+        else:
+            # Water based coating: just the coating type, no thinner.
+            kv_row([('Coating', _v(getattr(job, 'coating_type', None)))], [doc.width * 0.15, doc.width * 0.85])
 
     # ── CUTTING (Final) ──
-    section_header('CUTTING (Final)')
-    job_description = getattr(job, 'job_description', None)
-    kv_row([
-        ('Wastage', _v(getattr(job, 'final_cutting_wastage', None), 'int')),
-        (final_ready_qty_label(job_description), _v(getattr(job, 'final_qty', None), 'int')),
-    ], [w * 0.15, w * 0.35, w * 0.22, w * 0.28])
-    kv_row([
-        (ready_qty_label(job_description), _v(getattr(job, 'ready_qty', None), 'int')),
-        ('Formula', f"{_v(getattr(job, 'final_qty', None), 'int')} sheets x {_v(ups, 'int')} UPS"),
-    ], [w * 0.15, w * 0.35, w * 0.15, w * 0.35])
+    if 'final_cutting' in active:
+        section_header('CUTTING (Final)')
+        job_description = getattr(job, 'job_description', None)
+        kv_row([
+            ('Wastage', _v(getattr(job, 'final_cutting_wastage', None), 'int')),
+            (final_ready_qty_label(job_description), _v(getattr(job, 'final_qty', None), 'int')),
+        ], [w * 0.15, w * 0.35, w * 0.22, w * 0.28])
+        kv_row([
+            (ready_qty_label(job_description), _v(getattr(job, 'ready_qty', None), 'int')),
+            ('Formula', f"{_v(getattr(job, 'final_qty', None), 'int')} sheets x {_v(ups, 'int')} UPS"),
+        ], [w * 0.15, w * 0.35, w * 0.15, w * 0.35])
 
     # ── PACKING ──
     section_header('TYPE OF PACKING')

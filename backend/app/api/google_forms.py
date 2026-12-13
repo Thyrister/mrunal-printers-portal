@@ -1,17 +1,19 @@
 """Google Form order intake.
 
-Customers fill in a shared Google Form. The admin searches by phone number on the
+Customers fill in a shared Google Form. The admin searches by phone number, name or company name on the
 New Order page, which fills the order from the latest submission. Artwork files
 from that submission are copied into the order's attachments when it is saved.
 
 Permissions: the New Order page is limited to super_admin, admin and manager.
 """
+import asyncio
 import base64
+import re
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.attachments import ALLOWED_MIME_TYPES, MAX_FILE_SIZE, _serialize
@@ -27,12 +29,14 @@ from app.services.google_forms import (
     GoogleFormsError,
     fetch_artwork,
     lookup_submissions,
+    lookup_submissions_by_name,
     normalize_phone,
 )
 
 router = APIRouter(prefix="/google-forms", tags=["Google Forms"])
 
 MAX_ARTWORK_FILES = 5
+MAX_NAME_MATCHES = 10
 
 
 def _positive_int(value) -> int | None:
@@ -55,43 +59,134 @@ class ArtworkImport(BaseModel):
     file_ids: list[str] = Field(..., min_length=1, max_length=MAX_ARTWORK_FILES)
 
 
+def _customer_json(row) -> dict:
+    return {"id": row.id, "name": row.name, "company_name": row.company_name, "phone": row.phone}
+
+
+def _last10(value: str | None) -> str:
+    return normalize_phone(value or "")
+
+
 @router.get("/lookup")
 async def lookup_order_form(
-    phone: str = Query(..., min_length=10, max_length=30),
+    q: str | None = Query(None, min_length=2, max_length=100, description="Phone number, name or company name"),
+    phone: str | None = Query(None, min_length=10, max_length=30, description="Same as q; kept for older clients"),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_permission("orders.manage")),
 ):
-    digits = normalize_phone(phone)
-    if len(digits) != 10:
-        raise HTTPException(status_code=400, detail="Enter a 10-digit phone number")
+    """Find order-form submissions by phone number, or by customer / company name."""
+    text = (q or phone or "").strip()
+    if len(text) < 2:
+        raise HTTPException(status_code=400, detail="Enter a phone number, name or company name")
 
-    try:
-        bridge = await lookup_submissions(digits)
-    except GoogleFormsError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    digits = normalize_phone(text)
+    # Only digits and the usual phone punctuation: a phone number. Anything else is a name.
+    by_phone = bool(re.fullmatch(r"[\d\s+\-()]+", text)) and len(digits) >= 10
 
-    # Match an existing customer by the last 10 digits of their stored phone.
-    customer_row = (
-        await db.execute(
-            select(Customer.id, Customer.name, Customer.company_name)
-            .where(
-                Customer.is_active == True,  # noqa: E712
-                func.right(func.regexp_replace(Customer.phone, r"\D", "", "g"), 10) == digits,
+    customers_found: list = []
+    submissions: list[dict] = []
+    hint: str | None = None
+
+    if by_phone:
+        try:
+            bridge = await lookup_submissions(digits)
+        except GoogleFormsError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        submissions = [s for s in bridge.get("submissions", []) if isinstance(s, dict)]
+        # Match an existing customer by the last 10 digits of their stored phone.
+        customers_found = (
+            await db.execute(
+                select(Customer.id, Customer.name, Customer.company_name, Customer.phone)
+                .where(
+                    Customer.is_active == True,  # noqa: E712
+                    func.right(func.regexp_replace(Customer.phone, r"\D", "", "g"), 10) == digits,
+                )
+                .order_by(Customer.id)
+                .limit(1)
             )
-            .order_by(Customer.id)
-            .limit(1)
+        ).all()
+    else:
+        term = f"%{text}%"
+        customers_found = (
+            await db.execute(
+                select(Customer.id, Customer.name, Customer.company_name, Customer.phone)
+                .where(
+                    Customer.is_active == True,  # noqa: E712
+                    or_(Customer.name.ilike(term), Customer.company_name.ilike(term)),
+                )
+                .order_by(Customer.name)
+                .limit(MAX_NAME_MATCHES)
+            )
+        ).all()
+
+        async def by_customer_phone(number: str) -> list[dict]:
+            try:
+                got = await lookup_submissions(number)
+            except GoogleFormsError:
+                return []
+            return [s for s in got.get("submissions", []) if isinstance(s, dict)]
+
+        phones = list(dict.fromkeys(p for p in (_last10(c.phone) for c in customers_found) if len(p) == 10))
+        results = await asyncio.gather(
+            *[by_customer_phone(p) for p in phones],
+            _name_search(text),
         )
-    ).first()
+        *phone_results, (name_rows, hint) = results
+        seen: set[int] = set()
+        for rows in [*phone_results, name_rows]:
+            for row in rows:
+                key = row.get("row")
+                if key in seen:
+                    continue
+                seen.add(key)
+                submissions.append(row)
+        if not submissions and hint:
+            raise HTTPException(status_code=502, detail=hint)
+
+    # Tie each submission to the customer with the same phone, when there is one.
+    sheet_phones = {p for p in (_last10(str(s.get("phone") or "")) for s in submissions) if len(p) == 10}
+    known = {}
+    if sheet_phones:
+        rows = (
+            await db.execute(
+                select(Customer.id, Customer.name, Customer.company_name, Customer.phone)
+                .where(
+                    Customer.is_active == True,  # noqa: E712
+                    func.right(func.regexp_replace(Customer.phone, r"\D", "", "g"), 10).in_(sheet_phones),
+                )
+                .order_by(Customer.id.desc())
+            )
+        ).all()
+        known = {_last10(r.phone): r for r in rows}
+    cleaned = []
+    for s in submissions:
+        match = known.get(_last10(str(s.get("phone") or "")))
+        cleaned.append({
+            **_clean_submission(s),
+            "customer_id": match.id if match else None,
+            "customer_name": match.name if match else None,
+        })
+    cleaned.sort(key=lambda s: (s.get("submitted_at") or "", s.get("row") or 0), reverse=True)
 
     return {
-        "phone": digits,
-        "customer": (
-            {"id": customer_row.id, "name": customer_row.name, "company_name": customer_row.company_name}
-            if customer_row
-            else None
-        ),
-        "submissions": [_clean_submission(s) for s in bridge.get("submissions", []) if isinstance(s, dict)],
+        "query": text,
+        "phone": digits if by_phone else None,
+        # The single customer this search points at, when it is unambiguous.
+        "customer": _customer_json(customers_found[0]) if len(customers_found) == 1 else None,
+        "customers": [_customer_json(c) for c in customers_found],
+        "submissions": cleaned,
     }
+
+
+async def _name_search(text: str) -> tuple[list[dict], str | None]:
+    """Submissions whose name or company contains the text, straight from the sheet.
+    Returns (rows, problem); an old bridge script or an outage is a problem, not a crash,
+    because customers on file can still be matched through their phone numbers."""
+    try:
+        bridge = await lookup_submissions_by_name(text)
+    except GoogleFormsError as exc:
+        return [], f"{exc.message}. Name search needs the updated Google Form bridge script (Code.gs)."
+    return [s for s in bridge.get("submissions", []) if isinstance(s, dict)], None
 
 
 @router.post("/import-artwork", status_code=201)

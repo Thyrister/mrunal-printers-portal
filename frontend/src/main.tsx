@@ -19,6 +19,8 @@ function ThemedApp() {
 
   return (
     <ConfigProvider
+      // On submit, jump to the first required field that was left empty.
+      form={{ scrollToFirstError: { behavior: 'smooth', block: 'center' } }}
       theme={{
         algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
