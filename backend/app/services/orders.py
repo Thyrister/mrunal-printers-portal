@@ -47,15 +47,15 @@ from app.services.notifications import notify_user
 from app.services.numbering import next_order_number
 
 
-PRODUCTION_CHOICES = ("surface_finishing", "punching", "pasting", "hsl_coating")
+PRODUCTION_CHOICES = ("surface_finishing", "punching", "pasting", "slitting", "hsl_coating")
 
 
-def require_sale_choices(printing, surface_finishing, punching, pasting, job_description=None) -> None:
+def require_sale_choices(printing, surface_finishing, punching, pasting, job_description=None, slitting=None) -> None:
     """A sales order cannot be saved until Printing and every production choice
     that applies to its job description (Surface and Finishing, Punching,
     Pasting) has a selection (or "None of the above")."""
     missing = missing_sale_choices(
-        printing, surface_finishing, punching, pasting, order_choice_fields(job_description)
+        printing, surface_finishing, punching, pasting, order_choice_fields(job_description), slitting
     )
     if missing:
         raise DomainError(f"Select an option, or \"None of the above\", for: {', '.join(missing)}.")
@@ -148,6 +148,7 @@ def order_out(order: Order, show_money: bool = True) -> dict[str, Any]:
         "surface_finishing": list(order.surface_finishing or []),
         "punching": list(order.punching or []),
         "pasting": list(order.pasting or []),
+        "slitting": list(order.slitting or []),
         "hsl_coating": list(order.hsl_coating or []),
         "billing_options": list(order.billing_options or []),
         "paper_type": order.paper_type,
@@ -261,7 +262,9 @@ async def create_order(db: AsyncSession, actor: Actor, data: OrderCreate) -> Ord
         for field in PRODUCTION_CHOICES:
             if field not in applicable:  # not part of this job's route
                 setattr(data, field, [])
-        require_sale_choices(data.printing, data.surface_finishing, data.punching, data.pasting, data.job_description)
+        require_sale_choices(
+            data.printing, data.surface_finishing, data.punching, data.pasting, data.job_description, data.slitting
+        )
     await _require_party(db, data.order_type, data.customer_id, data.supplier_id)
     tax_rate = require_billing(data.billing_options, data.tax_rate, purchase=is_purchase) if can_price else 0.0
     items = await build_order_items(db, data.items, data.supplier_id if is_purchase else None)
@@ -286,6 +289,7 @@ async def create_order(db: AsyncSession, actor: Actor, data: OrderCreate) -> Ord
         surface_finishing=data.surface_finishing,
         punching=data.punching,
         pasting=data.pasting,
+        slitting=data.slitting,
         hsl_coating=data.hsl_coating,
         billing_options=data.billing_options,
         coating_type=coating_type_from_hsl(data.hsl_coating),
@@ -361,7 +365,7 @@ async def update_order(db: AsyncSession, actor: Actor, order_id: int, data: Orde
                  "notes", "assigned_to", "printing_front", "printing_back", "gsm", "ups", "qty", "rate"):
         if name in fields:
             setattr(order, name, getattr(data, name))
-    for name in ("job_name", "printing", "surface_finishing", "punching", "pasting", "order_date", "supplier_id"):
+    for name in ("job_name", "printing", "surface_finishing", "punching", "pasting", "slitting", "order_date", "supplier_id"):
         if getattr(data, name) is not None:
             setattr(order, name, getattr(data, name))
     if "job_size" in fields:
@@ -382,7 +386,8 @@ async def update_order(db: AsyncSession, actor: Actor, order_id: int, data: Orde
             if field not in applicable and getattr(order, field):
                 setattr(order, field, [])
         require_sale_choices(
-            order.printing, order.surface_finishing, order.punching, order.pasting, order.job_description
+            order.printing, order.surface_finishing, order.punching, order.pasting, order.job_description,
+            order.slitting,
         )
     if "sheet_quantity" in fields and data.sheet_quantity is not None:
         order.sheet_quantity = data.sheet_quantity

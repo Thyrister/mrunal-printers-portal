@@ -87,6 +87,7 @@ def missing_sale_choices(
     punching: list[str] | None,
     pasting: list[str] | None,
     applicable: tuple[str, ...] = ("surface_finishing", "punching", "pasting"),
+    slitting: list[str] | None = None,
 ) -> list[str]:
     """Names of the choices a sales order still has to make. Each one needs a
     real selection or "None of the above". Choices that do not apply to the job
@@ -98,6 +99,7 @@ def missing_sale_choices(
         ("surface_finishing", "Surface and Finishing", surface_finishing),
         ("punching", "Punching", punching),
         ("pasting", "Pasting", pasting),
+        ("slitting", "Slitting", slitting),
     ):
         if field in applicable and not values:
             missing.append(label)
@@ -157,6 +159,7 @@ class OrderCreate(BaseModel):
     surface_finishing: list[str] = []
     punching: list[str] = []
     pasting: list[str] = []
+    slitting: list[str] = []
     hsl_coating: list[str] = []
     billing_options: list[str] = []
     paper_type: str | None = Field(default=None, max_length=100)
@@ -177,7 +180,7 @@ class OrderCreate(BaseModel):
     def finishes_known(cls, values: list[str]) -> list[str]:
         return _check_finishes(values)
 
-    @field_validator("punching", "pasting", "hsl_coating")
+    @field_validator("punching", "pasting", "slitting", "hsl_coating")
     @classmethod
     def choices_known(cls, values: list[str]) -> list[str]:
         return _check_choices(values)
@@ -209,6 +212,7 @@ class OrderUpdate(BaseModel):
     surface_finishing: list[str] | None = None
     punching: list[str] | None = None
     pasting: list[str] | None = None
+    slitting: list[str] | None = None
     hsl_coating: list[str] | None = None
     billing_options: list[str] | None = None
     paper_type: str | None = Field(default=None, max_length=100)
@@ -229,7 +233,7 @@ class OrderUpdate(BaseModel):
     def finishes_known(cls, values: list[str] | None) -> list[str] | None:
         return None if values is None else _check_finishes(values)
 
-    @field_validator("punching", "pasting", "hsl_coating")
+    @field_validator("punching", "pasting", "slitting", "hsl_coating")
     @classmethod
     def choices_known(cls, values: list[str] | None) -> list[str] | None:
         return None if values is None else _check_choices(values)
@@ -266,6 +270,7 @@ class OrderOut(BaseModel):
     surface_finishing: list[str] = []
     punching: list[str] = []
     pasting: list[str] = []
+    slitting: list[str] = []
     hsl_coating: list[str] = []
     billing_options: list[str] = []
     paper_type: str | None = None

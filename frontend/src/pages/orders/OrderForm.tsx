@@ -42,6 +42,7 @@ const FIELD_LABELS: Record<string, string> = {
   surface_finishing: 'Surface and Finishing',
   punching: 'Punching',
   pasting: 'Pasting',
+  slitting: 'Slitting',
   billing_options: 'Billing',
   gst_rate: 'GST %',
 };
@@ -91,6 +92,7 @@ function buildOrderPayload(values: any, purchaseLines: PurchaseLine[], enquiry =
     surface_finishing: !isPurchase && choices.includes('surface_finishing') ? (values.surface_finishing || []) : [],
     punching: !isPurchase && choices.includes('punching') ? (values.punching || []) : [],
     pasting: !isPurchase && choices.includes('pasting') ? (values.pasting || []) : [],
+    slitting: !isPurchase && choices.includes('slitting') ? (values.slitting || []) : [],
     hsl_coating: !isPurchase && choices.includes('hsl_coating') ? (values.hsl_coating || []) : [],
     paper_type: !isPurchase ? (values.paper_type || null) : null,
     gsm: !isPurchase ? (values.gsm || null) : null,
@@ -254,6 +256,7 @@ export default function OrderForm() {
         surface_finishing: order.surface_finishing || [],
         punching: order.punching || [],
         pasting: order.pasting || [],
+        slitting: order.slitting || [],
         hsl_coating: order.hsl_coating || [],
         billing_options: order.billing_options || [],
         gst_rate: Number(order.tax_rate) > 0 ? Number(order.tax_rate) : DEFAULT_GST_RATE,
@@ -450,6 +453,7 @@ export default function OrderForm() {
         choices.includes('surface_finishing') && !(values.surface_finishing || []).length && 'Surface and Finishing',
         choices.includes('punching') && !(values.punching || []).length && 'Punching',
         choices.includes('pasting') && !(values.pasting || []).length && 'Pasting',
+        choices.includes('slitting') && !(values.slitting || []).length && 'Slitting',
       ].filter(Boolean);
       if (missing.length > 0) {
         message.error(`Select an option, or "${NONE_LABEL}", for: ${missing.join(', ')}`);
@@ -582,7 +586,7 @@ export default function OrderForm() {
       )}
 
       <Card>
-        <Form form={form} layout="vertical" initialValues={{ order_type: typeParam === 'purchase' ? 'purchase' : 'sale', order_date: dayjs(), received_date: dayjs(), deliver_by_date: dayjs().add(DEFAULT_DELIVERY_DAYS, 'day'), surface_finishing: [], punching: [], pasting: [], hsl_coating: [], billing_options: [], gst_rate: DEFAULT_GST_RATE }} onValuesChange={onValuesChange} onFinish={onFinish} onFinishFailed={notifyMissingFields(FIELD_LABELS)} disabled={!canManage}>
+        <Form form={form} layout="vertical" initialValues={{ order_type: typeParam === 'purchase' ? 'purchase' : 'sale', order_date: dayjs(), received_date: dayjs(), deliver_by_date: dayjs().add(DEFAULT_DELIVERY_DAYS, 'day'), surface_finishing: [], punching: [], pasting: [], slitting: [], hsl_coating: [], billing_options: [], gst_rate: DEFAULT_GST_RATE }} onValuesChange={onValuesChange} onFinish={onFinish} onFinishFailed={notifyMissingFields(FIELD_LABELS)} disabled={!canManage}>
           <Form.Item name="order_type" hidden>
             <Input />
           </Form.Item>
@@ -758,6 +762,15 @@ export default function OrderForm() {
                 rules={[{ required: true, type: 'array', min: 1, message: `Select one option, or "${NONE_LABEL}"` }]}
               >
                 <DropdownCheckboxGroup category="pasting" withNone single />
+              </Form.Item>
+              )}
+              {choices.includes('slitting') && (
+              <Form.Item
+                name="slitting"
+                label={<span style={{ fontWeight: 700, fontSize: 16 }}>Slitting</span>}
+                rules={[{ required: true, type: 'array', min: 1, message: `Select at least one option, or "${NONE_LABEL}"` }]}
+              >
+                <DropdownCheckboxGroup category="slitting" withNone />
               </Form.Item>
               )}
               <Form.Item

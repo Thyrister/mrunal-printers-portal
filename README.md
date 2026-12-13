@@ -150,8 +150,10 @@ invoiced or a purchase order is placed.
 * **Order form follows the route.** The sales order / enquiry form only asks for
   the choices that belong to the job description's stages: a carton asks for
   Punching and Pasting (no Surface and Finishing); a blister card asks for
-  Surface and Finishing (Lamination, OGR), Punching and HSL Coating (no
-  Pasting); other jobs ask for all of them. Choices off the route are not
+  Surface and Finishing (Lamination, OGR), Punching, Slitting and HSL
+  Coating (no Pasting). Slitting's options are managed under **Settings →
+  Dropdown Options → Slitting**; until some are added, only "None of the
+  above" is offered; other jobs ask for all of them. Choices off the route are not
   required and are not saved (the server enforces this too).
 * **Delivery.** When Transport is completed the job card is Printed and appears
   under **Sales → Delivery** until **Mark Delivered** is pressed.

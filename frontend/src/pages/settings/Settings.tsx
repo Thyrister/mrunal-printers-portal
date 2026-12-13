@@ -281,6 +281,7 @@ export default function Settings() {
                         { label: 'Job Description', value: 'job_description' },
                         { label: 'Punching', value: 'punching' },
                         { label: 'Pasting', value: 'pasting' },
+                        { label: 'Slitting', value: 'slitting' },
                         { label: 'HSL Coating', value: 'hsl_coating' },
                         { label: 'Paper Type', value: 'paper_type' },
                         { label: 'Plate Type', value: 'plate_type' },

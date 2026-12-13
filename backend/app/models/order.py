@@ -73,6 +73,7 @@ class Order(Base):
     surface_finishing: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     punching: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     pasting: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    slitting: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     hsl_coating: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     paper_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
     gsm: Mapped[int | None] = mapped_column(Integer, nullable=True)

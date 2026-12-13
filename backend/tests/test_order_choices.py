@@ -4,19 +4,29 @@ from tests.factories import customer, ok, sale_payload
 
 def test_choices_follow_the_stage_route():
     assert order_choice_fields("Carton") == ("punching", "pasting")
-    assert order_choice_fields("Blister Card") == ("surface_finishing", "punching", "hsl_coating")
+    assert order_choice_fields("Blister Card") == ("surface_finishing", "punching", "slitting", "hsl_coating")
     assert set(order_choice_fields("Job Work")) == {"surface_finishing", "punching", "pasting", "hsl_coating"}
 
 
 async def test_blister_card_order_needs_no_pasting(admin):
     c = await customer(admin)
-    payload = {**sale_payload(c["id"]), "job_description": "Blister Card", "pasting": ["x"]}
+    payload = {**sale_payload(c["id"]), "job_description": "Blister Card", "pasting": ["x"], "slitting": ["none"]}
     created = ok(await admin.post("/orders", json=payload), 201)
-    assert created["pasting"] == []  # not on a blister card's route
+    assert created["pasting"] == [] and created["slitting"] == ["none"]  # no Pasting on a blister card's route
 
     # No Pasting is asked for, but Punching still is.
     ok(await admin.post("/orders", json={**payload, "pasting": [], "punching": []}), 400)
     ok(await admin.post("/orders", json={**payload, "pasting": []}), 201)
+
+
+async def test_blister_card_order_needs_a_slitting_choice(admin):
+    c = await customer(admin)
+    payload = {**sale_payload(c["id"]), "job_description": "Blister Card", "slitting": []}
+    ok(await admin.post("/orders", json=payload), 400)
+    ok(await admin.post("/orders", json={**payload, "slitting": ["Strip cut"]}), 201)
+    # Carton and other jobs have no Slitting choice and do not save one.
+    carton = ok(await admin.post("/orders", json={**sale_payload(c["id"]), "job_description": "Carton", "slitting": ["x"]}), 201)
+    assert carton["slitting"] == []
 
 
 async def test_carton_order_needs_no_surface_finishing(admin):
@@ -38,5 +48,5 @@ async def test_changing_the_job_description_drops_choices_off_the_route(admin):
     c = await customer(admin)
     order = ok(await admin.post("/orders", json={**sale_payload(c["id"]), "job_description": "Job Work"}), 201)
     assert order["pasting"]
-    updated = ok(await admin.put(f"/orders/{order['id']}", json={"job_description": "Blister Card"}))
-    assert updated["pasting"] == []
+    updated = ok(await admin.put(f"/orders/{order['id']}", json={"job_description": "Blister Card", "slitting": ["none"]}))
+    assert updated["pasting"] == [] and updated["slitting"] == ["none"]

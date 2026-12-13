@@ -59,6 +59,7 @@ import {
   withoutNone,
   coatingNeedsThinner,
   dayEndMaterials,
+  orderChoiceFields,
   finalReadyQtyLabel,
   readyQtyLabel,
 } from '../../constants/productionSections';
@@ -256,6 +257,9 @@ export default function JobForm() {
   const watchedSurface: string[] | undefined = Form.useWatch('surface_finishing', form);
   const watchedPunching: string[] | undefined = Form.useWatch('punching', form);
   const watchedPasting: string[] | undefined = Form.useWatch('pasting', form);
+  const watchedSlitting: string[] | undefined = Form.useWatch('slitting', form);
+  // Only the choices for stages on this job description's route are shown (no Pasting on a blister card).
+  const routeChoices = orderChoiceFields(watchedJobDescription);
   const showHslField =
     String(watchedJobDescription || '').trim().toLowerCase() === 'blister card' ||
     (watchedHsl || []).length > 0;
@@ -739,6 +743,7 @@ export default function JobForm() {
     'surface_finishing',
     'punching',
     'pasting',
+    'slitting',
     'hsl_coating',
     'coating_type',
     'paper_type',
@@ -768,6 +773,7 @@ export default function JobForm() {
       surface_finishing: order.surface_finishing || [],
       punching: order.punching || [],
       pasting: order.pasting || [],
+      slitting: order.slitting || [],
       hsl_coating: order.hsl_coating || [],
       coating_type: realHsl.length > 0 ? realHsl.join(', ') : undefined,
       paper_type: order.paper_type || undefined,
@@ -787,6 +793,7 @@ export default function JobForm() {
         surface_finishing: [],
         punching: [],
         pasting: [],
+        slitting: [],
         hsl_coating: [],
         cards_per_sheet: 2,
       });
@@ -1190,17 +1197,21 @@ export default function JobForm() {
         label="Surface and Finishing"
         normalize={normalizeFinishes}
         className={readonlyCheckClass}
+        hidden={!routeChoices.includes('surface_finishing')}
       >
         <Checkbox.Group
           options={[...SURFACE_FINISHING_OPTIONS, { value: NONE_VALUE, label: NONE_LABEL }]}
           disabled={!canEditInformation}
         />
       </Form.Item>
-      <Form.Item name="punching" label="Punching" className={readonlyCheckClass}>
+      <Form.Item name="punching" label="Punching" className={readonlyCheckClass} hidden={!routeChoices.includes('punching')}>
         <DropdownCheckboxGroup category="punching" withNone disabled={!canEditInformation} />
       </Form.Item>
-      <Form.Item name="pasting" label="Pasting" className={readonlyCheckClass}>
+      <Form.Item name="pasting" label="Pasting" className={readonlyCheckClass} hidden={!routeChoices.includes('pasting')}>
         <DropdownCheckboxGroup category="pasting" withNone single disabled={!canEditInformation} />
+      </Form.Item>
+      <Form.Item name="slitting" label="Slitting" className={readonlyCheckClass} hidden={!routeChoices.includes('slitting')}>
+        <DropdownCheckboxGroup category="slitting" withNone disabled={!canEditInformation} />
       </Form.Item>
       <Form.Item name="hsl_coating" label="HSL Coating" hidden={!showHslField} className={readonlyCheckClass}>
         <DropdownCheckboxGroup category="hsl_coating" withNone disabled={!canEditInformation} />
@@ -1673,6 +1684,7 @@ export default function JobForm() {
   const slittingTab = (
     <>
       <SectionLock section="slitting">
+      {orderChoices('Slitting', 'slitting', watchedSlitting)}
       <Row gutter={16}>
         <Col xs={12} sm={8}>
           <Form.Item name="slitting_qty" label={qtyFromLabel('slitting')}>

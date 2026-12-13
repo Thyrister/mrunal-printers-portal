@@ -100,7 +100,7 @@ def test_other_jobs_follow_the_order_and_skip_slitting():
 
 
 async def test_slitting_follows_lamination_and_carries_quantities(admin):
-    j = await job(admin, job_description="Blister card")
+    j = await job(admin, job_description="Blister card", slitting=["none"])
     assert j["current_stage"] == "printing"
     for stage in ("printing", "punching", "lamination"):
         ok(await admin.put(f"/jobs/{j['id']}", json={f"{stage}_status": "in_progress"}))
@@ -114,7 +114,7 @@ async def test_slitting_follows_lamination_and_carries_quantities(admin):
     assert j["coating_qty"] == 450
 
     # Same rule as every stage: wastage must be filled before it can be completed.
-    j2 = await job(admin, job_description="Blister card")
+    j2 = await job(admin, job_description="Blister card", slitting=["none"])
     assert (await admin.put(f"/jobs/{j2['id']}", json={"slitting_status": "completed"})).status_code == 400
     j = ok(await admin.put(f"/jobs/{j['id']}", json={"slitting_status": "completed"}))
     assert j["current_stage"] == "coating"

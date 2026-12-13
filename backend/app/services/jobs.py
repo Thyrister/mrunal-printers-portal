@@ -56,14 +56,14 @@ JOB_TO_ORDER_ATTR: dict[str, str] = {
 SHARED_SPEC_FIELDS: frozenset[str] = frozenset({
     "party_name", "customer_id", "job_name", "job_description", "quantity", "delivery_date",
     "paper_type", "paper_gsm", "cards_per_sheet", "sheet_quantity", "card_size", "printing",
-    "printing_front", "printing_back", "surface_finishing", "punching", "pasting", "hsl_coating",
+    "printing_front", "printing_back", "surface_finishing", "punching", "pasting", "slitting", "hsl_coating",
     "instructions",
 })
 
 # Order spec fields applied before section statuses, so active stages reflect them.
 SPEC_FIRST: tuple[str, ...] = (
     "customer_id", "party_name", "job_name", "job_description", "quantity", "card_size", "printing",
-    "printing_front", "printing_back", "surface_finishing", "punching", "pasting", "hsl_coating",
+    "printing_front", "printing_back", "surface_finishing", "punching", "pasting", "slitting", "hsl_coating",
     "paper_type", "paper_gsm", "cards_per_sheet", "delivery_date", "instructions", "date",
 )
 
@@ -146,6 +146,7 @@ def job_fields(order: Order) -> dict[str, Any]:
         "surface_finishing": list(order.surface_finishing or []),
         "punching": list(order.punching or []),
         "pasting": list(order.pasting or []),
+        "slitting": list(order.slitting or []),
         "hsl_coating": list(order.hsl_coating or []),
         "ctp_plate_type": order.ctp_plate_type,
         "plate_quantity": int(order.plate_quantity or 0),

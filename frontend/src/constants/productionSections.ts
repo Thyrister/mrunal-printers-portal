@@ -113,13 +113,13 @@ export const productFlow = (jobDescription?: string | null): ProductionSection[]
   return null;
 };
 
-export type OrderChoice = 'surface_finishing' | 'punching' | 'pasting' | 'hsl_coating';
+export type OrderChoice = 'surface_finishing' | 'punching' | 'pasting' | 'slitting' | 'hsl_coating';
 
 /**
  * The production choices a sales order asks for, given its job description: only
  * those for stages on a carton's or blister card's fixed route (a blister card
- * has no Pasting, a carton no Surface and Finishing). Any other job keeps all of
- * them. Mirrors `order_choice_fields` in the backend.
+ * has no Pasting, a carton no Surface and Finishing, only a blister card has
+ * Slitting). Any other job keeps the rest. Mirrors `order_choice_fields` in the backend.
  */
 export function orderChoiceFields(jobDescription?: string | null): OrderChoice[] {
   const flow = productFlow(jobDescription);
@@ -128,6 +128,7 @@ export function orderChoiceFields(jobDescription?: string | null): OrderChoice[]
   if (flow.some((s) => s === 'uv' || s === 'lamination' || s === 'aqua')) fields.push('surface_finishing');
   if (flow.includes('punching')) fields.push('punching');
   if (flow.includes('pasting')) fields.push('pasting');
+  if (flow.includes('slitting')) fields.push('slitting');
   if (flow.includes('coating')) fields.push('hsl_coating');
   return fields;
 }

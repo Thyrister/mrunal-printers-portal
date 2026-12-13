@@ -143,6 +143,7 @@ def generate_job_card_pdf(job) -> bytes:
     for label, chosen in (
         ("Punching", job.punching),
         ("Pasting", job.pasting),
+        ("Slitting", job.slitting),
         ("HSL Coating", job.hsl_coating),
     ):
         if chosen:
@@ -226,6 +227,8 @@ def generate_job_card_pdf(job) -> bytes:
             ('Wastage', _v(getattr(job, 'slitting_wastage', None), 'int')),
             ('Net QTY', _v(getattr(job, 'slitting_net_qty', None), 'int')),
         ])
+        if job.slitting:
+            kv_row([('Slitting', _display_choices(job.slitting))], [w * 0.15, w * 0.85])
 
     # ── COATING ──
     if 'coating' in active:

@@ -122,7 +122,7 @@ def order_choice_fields(job_description: str | None) -> tuple[str, ...]:
     Coating stage."""
     flow = product_flow(job_description)
     if flow is None:
-        return ("surface_finishing", "punching", "pasting", "hsl_coating")
+        return ("surface_finishing", "punching", "pasting", "hsl_coating")  # Slitting: only on a blister card's route
     fields = []
     if any(s in flow for s in SURFACE_SECTIONS):
         fields.append("surface_finishing")
@@ -130,6 +130,8 @@ def order_choice_fields(job_description: str | None) -> tuple[str, ...]:
         fields.append("punching")
     if "pasting" in flow:
         fields.append("pasting")
+    if "slitting" in flow:
+        fields.append("slitting")
     if "coating" in flow:
         fields.append("hsl_coating")
     return tuple(fields)

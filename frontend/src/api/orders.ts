@@ -19,6 +19,7 @@ export interface OrderCreatePayload {
   surface_finishing?: string[];
   punching?: string[];
   pasting?: string[];
+  slitting?: string[];
   hsl_coating?: string[];
   billing_options?: BillingOption[];
   paper_type?: string | null;

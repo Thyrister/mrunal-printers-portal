@@ -22,6 +22,7 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
         "surface_finishing",
         "punching",
         "pasting",
+        "slitting",
         "hsl_coating",
         "instructions",
     ),
@@ -87,6 +88,7 @@ class PrintJobCreate(BaseModel):
     surface_finishing: list[str] | None = None
     punching: list[str] | None = None
     pasting: list[str] | None = None
+    slitting: list[str] | None = None
     hsl_coating: list[str] | None = None
     ctp_plate_type: str | None = Field(default=None, max_length=100)
     plate_quantity: int = Field(default=0, ge=0)
@@ -154,7 +156,7 @@ class PrintJobCreate(BaseModel):
     def finishes_known(cls, values: list[str] | None) -> list[str] | None:
         return None if values is None else _check_finishes(values)
 
-    @field_validator("punching", "pasting", "hsl_coating")
+    @field_validator("punching", "pasting", "slitting", "hsl_coating")
     @classmethod
     def choices_known(cls, values: list[str] | None) -> list[str] | None:
         return None if values is None else _check_choices(values)
@@ -188,6 +190,7 @@ class PrintJobUpdate(BaseModel):
     surface_finishing: list[str] | None = None
     punching: list[str] | None = None
     pasting: list[str] | None = None
+    slitting: list[str] | None = None
     hsl_coating: list[str] | None = None
     ctp_plate_type: str | None = Field(default=None, max_length=100)
     plate_quantity: int | None = Field(default=None, ge=0)
@@ -283,7 +286,7 @@ class PrintJobUpdate(BaseModel):
     def finishes_known(cls, values: list[str] | None) -> list[str] | None:
         return None if values is None else _check_finishes(values)
 
-    @field_validator("punching", "pasting", "hsl_coating")
+    @field_validator("punching", "pasting", "slitting", "hsl_coating")
     @classmethod
     def choices_known(cls, values: list[str] | None) -> list[str] | None:
         return None if values is None else _check_choices(values)
@@ -319,6 +322,7 @@ class PrintJobOut(BaseModel):
     surface_finishing: list[str] = []
     punching: list[str] = []
     pasting: list[str] = []
+    slitting: list[str] = []
     hsl_coating: list[str] = []
     ctp_plate_type: str | None = None
     plate_quantity: int = 0

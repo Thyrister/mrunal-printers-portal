@@ -128,6 +128,7 @@ export interface Order {
   surface_finishing: string[];
   punching: string[];
   pasting: string[];
+  slitting: string[];
   hsl_coating: string[];
   billing_options: BillingOption[];
   // Purchase orders: payments made to the supplier.
@@ -195,6 +196,7 @@ export interface PrintJob {
   surface_finishing: string[];
   punching: string[];
   pasting: string[];
+  slitting: string[];
   hsl_coating: string[];
   ctp_plate_type: string | null;
   plate_quantity: number | null;
