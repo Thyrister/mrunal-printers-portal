@@ -275,6 +275,18 @@ export interface PrintJob {
   final_cutting_status: SectionStatus;
   packing_status: SectionStatus;
   transport_status: SectionStatus;
+  // Operator remarks, one per stage
+  printing_remarks: string | null;
+  uv_remarks: string | null;
+  lamination_remarks: string | null;
+  aqua_remarks: string | null;
+  punching_remarks: string | null;
+  pasting_remarks: string | null;
+  slitting_remarks: string | null;
+  coating_remarks: string | null;
+  final_cutting_remarks: string | null;
+  packing_remarks: string | null;
+  transport_remarks: string | null;
   completed_at: string | null;
   created_at: string;
   materials: JobMaterialAllocation[];
@@ -446,4 +458,37 @@ export interface Notification {
   is_read: boolean;
   link: string | null;
   created_at: string;
+}
+
+export interface DayEndMaterial {
+  field: string;
+  label: string;
+  unit: string | null;
+  /** What this person entered for the day, if anything. */
+  value: number | null;
+  /** The job card's total so far (all days, everyone). */
+  job_total: string | null;
+}
+
+export interface DayEndRow {
+  order_id: number;
+  job_number: number | null;
+  order_number: number | null;
+  job_name: string | null;
+  party_name: string | null;
+  job_status: string | null;
+  stage: ProductionSection;
+  stage_label: string;
+  stage_status: SectionStatus | null;
+  events: string[];
+  materials: DayEndMaterial[];
+}
+
+export interface DayEndSheet {
+  date: string;
+  is_today: boolean;
+  closing_time: string;
+  notified_at: string | null;
+  submitted_at: string | null;
+  rows: DayEndRow[];
 }

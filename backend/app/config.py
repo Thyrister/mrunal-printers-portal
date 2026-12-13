@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     # How often the overdue-order check runs, in minutes.
     OVERDUE_CHECK_INTERVAL_MINUTES: int = 60
 
+    # How often the notification service wakes to see which scheduled
+    # notifications are due (day-end reminders, ...), in minutes.
+    NOTIFIER_INTERVAL_MINUTES: int = 5
+    # When the working day ends if no closing time is set under Settings, HH:MM
+    # in BUSINESS_TIMEZONE. Operators are asked for their day-end inputs then.
+    DEFAULT_DAY_END_TIME: str = "19:00"
+
     # Time zone the business keeps its days in. Work reports cut days, weeks,
     # months and quarters at midnight here.
     BUSINESS_TIMEZONE: str = "Asia/Kolkata"

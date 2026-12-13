@@ -67,7 +67,7 @@ def test_production_requires_a_secret_key(monkeypatch):
 async def test_overdue_check_notifies_each_admin_once(admin):
     from datetime import datetime, timedelta, timezone
 
-    from app.services.startup import check_overdue_orders
+    from app.services.notifier import check_overdue_orders
 
     cust = await customer(admin)
     past = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()

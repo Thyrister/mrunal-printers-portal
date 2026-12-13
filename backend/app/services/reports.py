@@ -11,7 +11,10 @@ Counting rules:
   rework instead and the sheets and materials come from the completion that
   replaced it. Reports for past periods can therefore change when old work
   is redone.
-- Sheets, wastage and materials are the stage's figures at completion.
+- Sheets and wastage are the stage's figures at completion. Materials are what
+  people entered at the end of each working day (``daily_stage_inputs``), counted
+  on that day; stages worked before day-end inputs existed use the figures
+  typed in at completion.
 - "Updates" and active days count saves made by the person; changes the
   system made for them (the next stage starting) are left out.
 """
@@ -28,11 +31,11 @@ from sqlalchemy.orm import aliased
 from app.config import settings
 from app.domain import periods
 from app.domain.production import PRODUCTION_SECTIONS
-from app.domain.work import COMPLETED, REOPENED, efficiency, sum_materials
+from app.domain.work import COMPLETED, REOPENED, day_end_snapshot, efficiency, sum_materials
 from app.models.order import Order
 from app.models.settings import AuditLog
 from app.models.user import User
-from app.models.work import StageWorkEntry
+from app.models.work import DailyStageInput, StageWorkEntry
 
 E = StageWorkEntry
 OFFICE_ACTIONS = ("CREATE", "UPDATE", "DELETE")
@@ -148,13 +151,27 @@ async def _office_totals(db: AsyncSession, window: Window, *filters) -> dict[int
     return dict(rows.all())
 
 
-async def _materials_by_user(db: AsyncSession, window: Window, *filters) -> dict[int | None, list[dict[str, Any]]]:
-    rows = await db.execute(
-        select(E.user_id, E.stage, E.materials).where(_completions(window), E.materials != {}, *filters)
+async def _materials_by_user(db: AsyncSession, window: Window, user_id: int | None = None) -> dict[int | None, list[dict[str, Any]]]:
+    """Consumption per person. What people enter at the end of the day counts on
+    the day it was used; for job card stages without day-end entries (work from
+    before day-end inputs) the figures typed into the stage at completion count."""
+    D = DailyStageInput
+    day_rows = select(D.user_id, D.stage, D.materials).where(
+        D.work_date >= window.period.start, D.work_date < window.period.end, D.materials != {},
     )
+    has_day_entries = exists().where(D.order_id == E.order_id, D.stage == E.stage)
+    snapshots = select(E.user_id, E.stage, E.materials).where(
+        _completions(window), E.materials != {}, ~has_day_entries,
+    )
+    if user_id is not None:
+        day_rows = day_rows.where(D.user_id == user_id)
+        snapshots = snapshots.where(E.user_id == user_id)
+
     grouped: dict[int | None, list[tuple[str, dict]]] = defaultdict(list)
-    for user_id, stage, materials in rows.all():
-        grouped[user_id].append((stage, materials))
+    for uid, stage, materials in (await db.execute(day_rows)).all():
+        grouped[uid].append((stage, day_end_snapshot(materials)))
+    for uid, stage, materials in (await db.execute(snapshots)).all():
+        grouped[uid].append((stage, materials))
     return {uid: sum_materials(pairs) for uid, pairs in grouped.items()}
 
 
@@ -227,7 +244,7 @@ async def work_detail(db: AsyncSession, window: Window, user_id: int) -> dict[st
         user, user_id, done, act,
         (await _rework_totals(db, window, mine)).get(user_id, 0),
         (await _office_totals(db, window, AuditLog.user_id == user_id)).get(user_id, 0),
-        (await _materials_by_user(db, window, mine)).get(user_id, []),
+        (await _materials_by_user(db, window, user_id)).get(user_id, []),
     )
     return {
         "period": window.info(),

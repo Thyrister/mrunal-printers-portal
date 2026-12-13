@@ -119,7 +119,7 @@ async def test_job_card_saves_write_the_ledger(admin, stage_operator):
     done = entries[1]
     assert done.wastage == 40 and done.net_qty is not None and done.qty_in == done.net_qty + 40
     assert done.materials == {
-        "ink_c": {"raw": "2.5", "value": 2.5, "unit": None},
+        "ink_c": {"raw": "2.5", "value": 2.5, "unit": "Kg"},
         "ink_k": {"raw": "1 kg", "value": 1.0, "unit": "kg"},
     }
     assert done.duration_seconds is not None

@@ -25,6 +25,8 @@ const Settings = React.lazy(() => import('./pages/settings/Settings'));
 const ActivityLogs = React.lazy(() => import('./pages/ActivityLogs'));
 const WorkReports = React.lazy(() => import('./pages/reports/WorkReports'));
 const CostCalculator = React.lazy(() => import('./pages/cost-calculator/CostCalculator'));
+const NotificationsPage = React.lazy(() => import('./pages/notifications/NotificationsPage'));
+const DayEnd = React.lazy(() => import('./pages/dayEnd/DayEnd'));
 const OrderTrack = React.lazy(() => import('./pages/public/OrderTrack'));
 
 const PageLoader = () => (
@@ -97,6 +99,8 @@ export default function App() {
         <Route path="/billing" element={<PermissionGuard need={['billing.view']}><Billing /></PermissionGuard>} />
         <Route path="/billing/:id/edit" element={<PermissionGuard need={['billing.view']}><InvoiceEdit /></PermissionGuard>} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/notifications" element={<NotificationsPage />} />
+        <Route path="/day-end" element={<DayEnd />} />
         <Route path="/activity-logs" element={<PermissionGuard need={['logs.view']}><ActivityLogs /></PermissionGuard>} />
         <Route path="/reports" element={<PermissionGuard need={['reports.view']}><WorkReports /></PermissionGuard>} />
         <Route path="/cost-calculator" element={<PermissionGuard need={['costing.use']}><CostCalculator /></PermissionGuard>} />

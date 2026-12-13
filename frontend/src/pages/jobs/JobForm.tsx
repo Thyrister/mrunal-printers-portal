@@ -58,6 +58,7 @@ import {
   normalizeFinishes,
   withoutNone,
   coatingNeedsThinner,
+  dayEndMaterials,
   finalReadyQtyLabel,
   readyQtyLabel,
 } from '../../constants/productionSections';
@@ -113,13 +114,10 @@ const SECTION_QTY_FIELDS: Record<
 
 // Production fields the operator types in that are quantities/amounts. They
 // start at 0 instead of blank. (Stored as text in the database, so the default
-// is the string '0'.) Descriptive fields — film, gum, coating type, thinner,
-// transporter, tempo, address, the Yes/No UV flags — stay blank on purpose.
+// is the string '0'.) Descriptive fields — coating type, transporter, tempo,
+// address — stay blank on purpose. Material consumption (ink, UV, film, gum,
+// chemical, thinner) is not entered here but in Day-End Inputs.
 const ZERO_TEXT_FIELDS = [
-  'ink_c',
-  'ink_m',
-  'ink_y',
-  'ink_k',
   'packing_bundles',
   'packing_boxes',
 ] as const;
@@ -206,7 +204,6 @@ export default function JobForm() {
   const [materialRows, setMaterialRows] = useState<MaterialRow[]>([]);
   const [activeTab, setActiveTab] = useState<string>('information');
   const [activePanels, setActivePanels] = useState<string[]>(['printing']);
-  const [spVisible, setSpVisible] = useState<number>(0); // 0..4 → number of SP fields visible
 
   const { data: job, isLoading, isError: jobLoadFailed, error: jobLoadError } = useQuery({
     queryKey: ['job', id],
@@ -349,7 +346,7 @@ export default function JobForm() {
       ...job,
       ...cascade,
       // Wastage defaults to 0 (not null) so Net QTY auto-computes correctly;
-      // ink and packing counts default to 0 as well.
+      // packing counts default to 0 as well.
       ...zeroed,
       // Virtual UI-only display fields (mirror upstream values into the
       // "QTY (from X)" disabled inputs in Printing & Final Cutting).
@@ -372,12 +369,6 @@ export default function JobForm() {
         })),
       );
     }
-    // Show as many SP fields as already have a real value ('0' is just the default).
-    const filledSp = ['ink_sp1', 'ink_sp2', 'ink_sp3', 'ink_sp4'].filter((k) => {
-      const v = (job as unknown as Record<string, unknown>)[k];
-      return !isBlank(v) && String(v) !== '0';
-    }).length;
-    setSpVisible(filledSp);
   }, [job, form]);
 
   // ── Initial routing on edit-load ──────────────────────────────────────
@@ -521,14 +512,6 @@ export default function JobForm() {
       date: toIsoOrNull(merged.date) ?? dayjs().toISOString(),
       delivery_date: toIsoOrNull(merged.delivery_date) ?? null,
     };
-    // Lamination's Film / Gum may be filled from the allocation without the
-    // panel ever being opened, so take them from the form directly.
-    if (activeSecs.includes('lamination')) {
-      for (const f of ['uv_film', 'uv_gum']) {
-        const val = form.getFieldValue(f);
-        if (!isBlank(val)) payload[f] = String(val);
-      }
-    }
     if (canEditCutting) {
       payload.materials = materialRows
         .filter((r) => r.material_id && r.quantity_assigned > 0)
@@ -853,27 +836,7 @@ export default function JobForm() {
   };
   const allocatedFilm = allocatedByKeyword('film');
   const allocatedGum = allocatedByKeyword('gum');
-  const allocatedNote = (a: { total: number; unit: string } | null) =>
-    a ? <strong>{`Allocated: ${a.total.toLocaleString('en-IN')} ${a.unit}`}</strong> : undefined;
 
-  // Fill Lamination's Film and Gum from the allocation. A value the operator
-  // has typed over is left alone; one still holding the last auto-filled
-  // figure follows later changes to the allocation.
-  const autoFilled = useRef<Record<string, string>>({});
-  const filmTotal = allocatedFilm?.total;
-  const gumTotal = allocatedGum?.total;
-  useEffect(() => {
-    const patch: Record<string, string> = {};
-    for (const [field, total] of [['uv_film', filmTotal], ['uv_gum', gumTotal]] as const) {
-      if (!total) continue;
-      const current = form.getFieldValue(field);
-      if (isBlank(current) || current === autoFilled.current[field]) {
-        patch[field] = String(total);
-        autoFilled.current[field] = String(total);
-      }
-    }
-    if (Object.keys(patch).length) form.setFieldsValue(patch);
-  }, [filmTotal, gumTotal, form]);
 
   // Build section status map for the tab labels.
   // NOTE: this hook MUST be called before any early-return below to satisfy
@@ -1490,18 +1453,44 @@ export default function JobForm() {
     </Form.Item>
   );
 
+  // Material used on a stage is entered by its operators at the end of each
+  // day (Day-End Inputs); the job card shows the running total.
+  const dayEndNote = (section: ProductionSection) => {
+    const items = dayEndMaterials(section, watchedSurface ?? [], needsThinner);
+    if (!items.length) return null;
+    const j = (job ?? {}) as unknown as Record<string, unknown>;
+    const recorded = items.filter((m) => !isBlank(j[m.field]) && String(j[m.field]) !== '0');
+    const allocated =
+      section === 'lamination'
+        ? [allocatedFilm && `Film ${allocatedFilm.total} ${allocatedFilm.unit}`, allocatedGum && `Gum ${allocatedGum.total} ${allocatedGum.unit}`]
+            .filter(Boolean)
+            .join(' · ')
+        : '';
+    return (
+      <Alert
+        type="info"
+        showIcon
+        style={{ margin: '4px 0 12px' }}
+        message={
+          recorded.length
+            ? `Material used so far: ${recorded.map((m) => `${m.label} ${j[m.field]}${m.unit ? ` ${m.unit}` : ''}`).join(' · ')}`
+            : `${items.map((m) => m.label).join(', ')} used is entered at the end of the day under Day-End Inputs.`
+        }
+        description={allocated ? `Issued from inventory: ${allocated}` : undefined}
+      />
+    );
+  };
+  const remarksBox = (section: ProductionSection) => (
+    <Form.Item name={`${section}_remarks`} label="Remarks">
+      <Input.TextArea rows={2} maxLength={2000} showCount placeholder={`Notes from ${sectionLabel(section)}`} />
+    </Form.Item>
+  );
+
   // Printing front / back come from the sales order and are read-only here.
   const PRINTING_FIELDS = [
     'printing_wastage',
     'printing_net_qty',
-    'ink_c',
-    'ink_m',
-    'ink_y',
-    'ink_k',
-    'ink_sp1',
-    'ink_sp2',
-    'ink_sp3',
-    'ink_sp4',
+    'printing_remarks',
   ];
   const printingTab = (
     <>
@@ -1539,56 +1528,8 @@ export default function JobForm() {
       </Row>
 
       {allowanceRow('printing')}
-      <Typography.Text strong style={{ display: 'block', margin: '8px 0' }}>
-        INK CONSUMPTION in Kg
-      </Typography.Text>
-      <Row gutter={16}>
-        <Col xs={12} sm={4}>
-          <Form.Item name="ink_c" label="C">
-            <Input placeholder="C" />
-          </Form.Item>
-        </Col>
-        <Col xs={12} sm={4}>
-          <Form.Item name="ink_m" label="M">
-            <Input placeholder="M" />
-          </Form.Item>
-        </Col>
-        <Col xs={12} sm={4}>
-          <Form.Item name="ink_y" label="Y">
-            <Input placeholder="Y" />
-          </Form.Item>
-        </Col>
-        <Col xs={12} sm={4}>
-          <Form.Item name="ink_k" label="K">
-            <Input placeholder="K" />
-          </Form.Item>
-        </Col>
-        {[1, 2, 3, 4].map((n) =>
-          spVisible >= n ? (
-            <Col xs={12} sm={4} key={`sp-${n}`}>
-              <Form.Item name={`ink_sp${n}`} label={`SP${n}`}>
-                <Input placeholder={`Special ${n}`} />
-              </Form.Item>
-            </Col>
-          ) : null,
-        )}
-      </Row>
-      {spVisible < 4 && (
-        <Button
-          icon={<PlusOutlined />}
-          onClick={() => {
-            const next = Math.min(4, spVisible + 1);
-            setSpVisible(next);
-            // A newly added special colour starts at 0 like the other inks.
-            if (isBlank(form.getFieldValue(`ink_sp${next}`))) {
-              form.setFieldValue(`ink_sp${next}`, '0');
-            }
-          }}
-          style={{ marginBottom: 8 }}
-        >
-          Add Special Color
-        </Button>
-      )}
+      {dayEndNote('printing')}
+      {remarksBox('printing')}
       </SectionLock>
       {sectionFooter('printing', PRINTING_FIELDS)}
     </>
@@ -1618,48 +1559,19 @@ export default function JobForm() {
     {allowanceRow(section)}
     </>
   );
-  // Food Grade appears in a surface section only if OGR was ticked on the order.
-  const foodGradeRow = surfaceChoices.includes('ogr') ? (
-    <Row gutter={16}>
-      <Col xs={12} sm={12}>
-        <Form.Item name="food_grade" label="OGR CONSUMPTION in Ltr">
-          <Input placeholder="Ltr" />
-        </Form.Item>
-      </Col>
-    </Row>
-  ) : null;
 
   const UV_FIELDS = [
     'uv_qty',
     'uv_wastage',
     'uv_net_qty',
-    'gloss_uv',
-    'matt_uv',
-    'drip',
-    'food_grade',
+    'uv_remarks',
   ];
   const uvTab = (
     <>
       <SectionLock section="uv">
       {surfaceQtyRow('uv')}
-      <Row gutter={16}>
-        <Col xs={12} sm={8}>
-          <Form.Item name="gloss_uv" label="Gloss UV CONSUMPTION in Ltr">
-            <Input placeholder="Ltr" />
-          </Form.Item>
-        </Col>
-        <Col xs={12} sm={8}>
-          <Form.Item name="matt_uv" label="Matt UV CONSUMPTION in Ltr">
-            <Input placeholder="Ltr" />
-          </Form.Item>
-        </Col>
-        <Col xs={12} sm={8}>
-          <Form.Item name="drip" label="Drip CONSUMPTION in Ltr">
-            <Input placeholder="Ltr" />
-          </Form.Item>
-        </Col>
-      </Row>
-      {foodGradeRow}
+      {dayEndNote('uv')}
+      {remarksBox('uv')}
       </SectionLock>
       {sectionFooter('uv', UV_FIELDS)}
     </>
@@ -1669,53 +1581,26 @@ export default function JobForm() {
     'lamination_qty',
     'lamination_wastage',
     'lamination_net_qty',
-    'uv_film',
-    'uv_gum',
-    'food_grade',
+    'lamination_remarks',
   ];
   const laminationTab = (
     <>
       <SectionLock section="lamination">
       {surfaceQtyRow('lamination')}
-      <Row gutter={16}>
-        <Col xs={12} sm={12}>
-          <Form.Item
-            name="uv_film"
-            label={<strong>Film CONSUMPTION in Kg</strong>}
-            extra={allocatedNote(allocatedFilm)}
-          >
-            <Input placeholder="Kg" style={{ fontWeight: 700 }} />
-          </Form.Item>
-        </Col>
-        <Col xs={12} sm={12}>
-          <Form.Item
-            name="uv_gum"
-            label={<strong>Gum CONSUMPTION in Kg</strong>}
-            extra={allocatedNote(allocatedGum)}
-          >
-            <Input placeholder="Kg" style={{ fontWeight: 700 }} />
-          </Form.Item>
-        </Col>
-      </Row>
-      {foodGradeRow}
+      {dayEndNote('lamination')}
+      {remarksBox('lamination')}
       </SectionLock>
       {sectionFooter('lamination', LAMINATION_FIELDS)}
     </>
   );
 
-  const AQUA_FIELDS = ['aqua_qty', 'aqua_wastage', 'aqua_net_qty', 'aqua', 'food_grade'];
+  const AQUA_FIELDS = ['aqua_qty', 'aqua_wastage', 'aqua_net_qty', 'aqua_remarks'];
   const aquaTab = (
     <>
       <SectionLock section="aqua">
       {surfaceQtyRow('aqua')}
-      <Row gutter={16}>
-        <Col xs={12} sm={12}>
-          <Form.Item name="aqua" label="Chemical CONSUMPTION in Ltr">
-            <Input placeholder="Ltr" />
-          </Form.Item>
-        </Col>
-      </Row>
-      {foodGradeRow}
+      {dayEndNote('aqua')}
+      {remarksBox('aqua')}
       </SectionLock>
       {sectionFooter('aqua', AQUA_FIELDS)}
     </>
@@ -1725,6 +1610,7 @@ export default function JobForm() {
     'punching_qty',
     'punching_wastage',
     'punching_net_qty',
+    'punching_remarks',
   ];
   const punchingTab = (
     <>
@@ -1748,12 +1634,13 @@ export default function JobForm() {
         </Col>
       </Row>
       {allowanceRow('punching')}
+      {remarksBox('punching')}
       </SectionLock>
       {sectionFooter('punching', PUNCHING_FIELDS)}
     </>
   );
 
-  const PASTING_FIELDS = ['pasting_qty', 'pasting_wastage', 'pasting_net_qty'];
+  const PASTING_FIELDS = ['pasting_qty', 'pasting_wastage', 'pasting_net_qty', 'pasting_remarks'];
   const pastingTab = (
     <>
       <SectionLock section="pasting">
@@ -1776,12 +1663,13 @@ export default function JobForm() {
         </Col>
       </Row>
       {allowanceRow('pasting')}
+      {remarksBox('pasting')}
       </SectionLock>
       {sectionFooter('pasting', PASTING_FIELDS)}
     </>
   );
 
-  const SLITTING_FIELDS = ['slitting_qty', 'slitting_wastage', 'slitting_net_qty'];
+  const SLITTING_FIELDS = ['slitting_qty', 'slitting_wastage', 'slitting_net_qty', 'slitting_remarks'];
   const slittingTab = (
     <>
       <SectionLock section="slitting">
@@ -1803,6 +1691,7 @@ export default function JobForm() {
         </Col>
       </Row>
       {allowanceRow('slitting')}
+      {remarksBox('slitting')}
       </SectionLock>
       {sectionFooter('slitting', SLITTING_FIELDS)}
     </>
@@ -1813,7 +1702,7 @@ export default function JobForm() {
     'coating_wastage',
     'coating_net_qty',
     'coating_type',
-    'thinner',
+    'coating_remarks',
   ];
   const coatingTab = (
     <>
@@ -1851,20 +1740,15 @@ export default function JobForm() {
             )}
           </Form.Item>
         </Col>
-        {needsThinner && (
-          <Col xs={12} sm={12}>
-            <Form.Item name="thinner" label="Thinner CONSUMPTION in Ltr">
-              <Input placeholder="Ltr" />
-            </Form.Item>
-          </Col>
-        )}
       </Row>
+      {dayEndNote('coating')}
+      {remarksBox('coating')}
       </SectionLock>
       {sectionFooter('coating', COATING_FIELDS)}
     </>
   );
 
-  const FINAL_CUTTING_FIELDS = ['final_cutting_wastage', 'final_qty'];
+  const FINAL_CUTTING_FIELDS = ['final_cutting_wastage', 'final_qty', 'final_cutting_remarks'];
   const finalCuttingTab = (
     <>
       <SectionLock section="final_cutting">
@@ -1886,6 +1770,7 @@ export default function JobForm() {
         </Col>
       </Row>
       {allowanceRow('final_cutting')}
+      {remarksBox('final_cutting')}
       </SectionLock>
       <Divider orientation="left" plain style={{ margin: '4px 0 12px' }}>
         {readyQtyLabel(watchedJobDescription)}
@@ -1922,7 +1807,7 @@ export default function JobForm() {
     </>
   );
 
-  const PACKING_FIELDS = ['packing_qty', 'packing_bundles', 'packing_boxes'];
+  const PACKING_FIELDS = ['packing_qty', 'packing_bundles', 'packing_boxes', 'packing_remarks'];
   const packingTab = (
     <>
       <SectionLock section="packing">
@@ -1944,12 +1829,13 @@ export default function JobForm() {
           </Form.Item>
         </Col>
       </Row>
+      {remarksBox('packing')}
       </SectionLock>
       {sectionFooter('packing', PACKING_FIELDS)}
     </>
   );
 
-  const TRANSPORT_FIELDS = ['transporter', 'tempo', 'transport_address'];
+  const TRANSPORT_FIELDS = ['transporter', 'tempo', 'transport_address', 'transport_remarks'];
   const transportTab = (
     <>
       <SectionLock section="transport">
@@ -1969,6 +1855,7 @@ export default function JobForm() {
       <Form.Item name="transport_address" label="Address">
         <Input.TextArea rows={2} placeholder="Delivery address" />
       </Form.Item>
+      {remarksBox('transport')}
       </SectionLock>
       {sectionFooter('transport', TRANSPORT_FIELDS)}
     </>
@@ -2122,8 +2009,8 @@ export default function JobForm() {
             cards_per_sheet: 2,
             plate_quantity: 0,
             wastage_allowance: 0,
-            // Operator-entered quantity fields (wastage, ink C/M/Y/K, bundles,
-            // boxes) default to 0 so Net QTY = QTY out of the box.
+            // Operator-entered quantity fields (wastage, bundles, boxes)
+            // default to 0 so Net QTY = QTY out of the box.
             ...ZERO_DEFAULTS,
           }}
           onFinish={(v) => saveMut.mutate(v)} onFinishFailed={notifyMissingFields()}

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from app.domain.production import PRODUCTION_SECTIONS, STAGE_FIELDS
+from app.domain.production import PRODUCTION_SECTIONS, STAGE_FIELDS, coating_needs_thinner
 
 if TYPE_CHECKING:
     from app.models.order import Order
@@ -24,14 +24,14 @@ class StageMaterial:
 # Raw material an operator records at each stage (all typed as text on the job card).
 STAGE_MATERIALS: dict[str, tuple[StageMaterial, ...]] = {
     "printing": (
-        StageMaterial("ink_c", "Ink C", None),
-        StageMaterial("ink_m", "Ink M", None),
-        StageMaterial("ink_y", "Ink Y", None),
-        StageMaterial("ink_k", "Ink K", None),
-        StageMaterial("ink_sp1", "Special ink 1", None),
-        StageMaterial("ink_sp2", "Special ink 2", None),
-        StageMaterial("ink_sp3", "Special ink 3", None),
-        StageMaterial("ink_sp4", "Special ink 4", None),
+        StageMaterial("ink_c", "Ink C", "Kg"),
+        StageMaterial("ink_m", "Ink M", "Kg"),
+        StageMaterial("ink_y", "Ink Y", "Kg"),
+        StageMaterial("ink_k", "Ink K", "Kg"),
+        StageMaterial("ink_sp1", "Special ink 1", "Kg"),
+        StageMaterial("ink_sp2", "Special ink 2", "Kg"),
+        StageMaterial("ink_sp3", "Special ink 3", "Kg"),
+        StageMaterial("ink_sp4", "Special ink 4", "Kg"),
     ),
     "uv": (
         StageMaterial("gloss_uv", "Gloss UV", "Ltr"),
@@ -48,6 +48,22 @@ STAGE_MATERIALS: dict[str, tuple[StageMaterial, ...]] = {
 }
 
 MATERIAL_FIELDS: dict[str, StageMaterial] = {m.field: m for ms in STAGE_MATERIALS.values() for m in ms}
+
+SURFACE_STAGES = ("uv", "lamination", "aqua")
+OGR = MATERIAL_FIELDS["food_grade"]
+
+
+def day_end_materials(order: "Order", stage: str) -> tuple[StageMaterial, ...]:
+    """What the operator of this stage of this job card enters at the end of the day.
+    OGR (Food Grade) belongs to whichever surface stage the job has, when the order
+    ticked it; thinner only goes with solvent based coating."""
+    items = [m for m in STAGE_MATERIALS.get(stage, ()) if m.field != OGR.field]
+    if stage in SURFACE_STAGES and "ogr" in (order.surface_finishing or []):
+        items.append(OGR)
+    if stage == "coating" and not coating_needs_thinner(order.hsl_coating):
+        items = [m for m in items if m.field != "thinner"]
+    return tuple(items)
+
 
 # Ledger event kinds.
 STARTED, UPDATED, COMPLETED, REOPENED = "started", "updated", "completed", "reopened"
@@ -102,6 +118,14 @@ def sheet_counts(order: "Order", stage: str) -> tuple[int | None, int | None, in
 def stage_inputs(stage: str, section_fields: dict[str, tuple[str, ...]], derived: frozenset[str]) -> tuple[str, ...]:
     """The fields a person types at the stage (not its status, not quantities the server works out)."""
     return tuple(f for f in section_fields.get(stage, ()) if f != f"{stage}_status" and f not in derived)
+
+
+def day_end_snapshot(amounts: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Day-end amounts ({field: number}) in the shape of a completion snapshot."""
+    return {
+        field: {"value": value, "unit": MATERIAL_FIELDS[field].unit if field in MATERIAL_FIELDS else None}
+        for field, value in (amounts or {}).items()
+    }
 
 
 def sum_materials(rows: Iterable[tuple[str, dict[str, Any] | None]]) -> list[dict[str, Any]]:

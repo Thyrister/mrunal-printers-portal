@@ -23,6 +23,7 @@ import {
   HistoryOutlined,
   BarChartOutlined,
   CalculatorOutlined,
+  ScheduleOutlined,
 } from '@ant-design/icons';
 import type { MenuProps } from 'antd';
 import { useNavigate, useLocation, Outlet } from 'react-router-dom';
@@ -78,16 +79,39 @@ const toolItems: NavLeaf[] = [
   { key: '/activity-logs', icon: <HistoryOutlined />, label: 'Activity Logs', permission: 'logs.view' },
 ];
 
+// Everyone's own inbox and end-of-day inputs.
+const personalItems: NavLeaf[] = [
+  { key: '/notifications', icon: <BellOutlined />, label: 'Notifications' },
+  { key: '/day-end', icon: <ScheduleOutlined />, label: 'Day-End Inputs' },
+];
+
 const leaf = ({ key, icon, label }: NavLeaf) => ({ key, icon, label });
 
 /** Ant Menu items for the sidebar: only what the user's permissions allow. */
-function buildMenu(can: (p: PermissionKey) => boolean): MenuProps['items'] {
+function buildMenu(can: (p: PermissionKey) => boolean, unread: number): MenuProps['items'] {
   const allowed = (item: NavLeaf) => !item.permission || can(item.permission);
   // Completed job cards wait here until they are delivered.
   const deliveryItem: NavLeaf = { key: '/delivery', icon: <CarOutlined />, label: 'Delivery', permission: 'jobs.view_all' };
   const jobCard = { key: '/jobs', icon: <PrinterOutlined />, label: can('jobs.view_all') ? 'Job Card' : 'My Job Cards' };
   const items: NonNullable<MenuProps['items']> = [];
   if (allowed(dashboardItem)) items.push(leaf(dashboardItem));
+  items.push({
+    type: 'group',
+    label: 'My Work',
+    children: personalItems.map((item) =>
+      item.key === '/notifications' && unread > 0
+        ? {
+            ...leaf(item),
+            label: (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                {item.label}
+                <Badge count={unread} size="small" />
+              </span>
+            ),
+          }
+        : leaf(item),
+    ),
+  });
   for (const m of navSubmenus) {
     // Job cards sit with Sales for everyone who can open them.
     const children: NavLeaf[] = m.key === 'sales'
@@ -113,6 +137,7 @@ function buildMenu(can: (p: PermissionKey) => boolean): MenuProps['items'] {
 /** Every selectable route key, flattened — used to resolve the highlight. */
 const allNavKeys: string[] = [
   dashboardItem.key,
+  ...personalItems.map((p) => p.key),
   '/jobs',
   '/delivery',
   ...navSubmenus.flatMap((m) => m.children.map((c) => c.key)),
@@ -135,7 +160,6 @@ export default function AppLayout() {
   const { user, logout, can } = useAuth();
   const { isDark, toggle: toggleTheme } = useTheme();
   const queryClient = useQueryClient();
-  const menuItems = buildMenu(can);
 
   // Close drawer on route change
   useEffect(() => { setDrawerOpen(false); }, [location.pathname]);
@@ -145,6 +169,8 @@ export default function AppLayout() {
     queryFn: notificationsApi.unreadCount,
     refetchInterval: 30000,
   });
+
+  const menuItems = buildMenu(can, unreadCount);
 
   const { data: notifications = [] } = useQuery({
     queryKey: ['notifications'],
@@ -169,7 +195,9 @@ export default function AppLayout() {
   const notificationContent = (
     <div style={{ width: 360, maxHeight: 420, overflow: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 0 8px' }}>
-        <Typography.Text strong>Notifications</Typography.Text>
+        <Button type="link" size="small" style={{ padding: 0 }} onClick={() => { navigate('/notifications'); setNotifOpen(false); }}>
+          <Typography.Text strong>Notifications</Typography.Text>
+        </Button>
         {unreadCount > 0 && (
           <Button type="link" size="small" icon={<CheckOutlined />} onClick={handleMarkAllRead}>
             Mark all read

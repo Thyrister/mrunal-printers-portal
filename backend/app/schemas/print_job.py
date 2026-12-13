@@ -48,17 +48,18 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
         "ink_sp3",
         "ink_sp4",
         "printing_status",
+        "printing_remarks",
     ),
-    "uv": ("uv_qty", "uv_wastage", "uv_net_qty", "gloss_uv", "matt_uv", "drip", "food_grade", "uv_status"),
-    "lamination": ("lamination_qty", "lamination_wastage", "lamination_net_qty", "uv_film", "uv_gum", "lamination_status"),
-    "aqua": ("aqua_qty", "aqua_wastage", "aqua_net_qty", "aqua", "aqua_status"),
-    "punching": ("punching_qty", "punching_wastage", "punching_net_qty", "punching_status"),
-    "pasting": ("pasting_qty", "pasting_wastage", "pasting_net_qty", "pasting_status"),
-    "slitting": ("slitting_qty", "slitting_wastage", "slitting_net_qty", "slitting_status"),
-    "coating": ("coating_qty", "coating_wastage", "coating_net_qty", "coating_type", "thinner", "coating_status"),
-    "final_cutting": ("final_cutting_wastage", "final_qty", "ready_qty", "final_cutting_status"),
-    "packing": ("packing_qty", "packing_bundles", "packing_boxes", "packing_status"),
-    "transport": ("transporter", "tempo", "transport_address", "transport_status"),
+    "uv": ("uv_qty", "uv_wastage", "uv_net_qty", "gloss_uv", "matt_uv", "drip", "food_grade", "uv_status", "uv_remarks"),
+    "lamination": ("lamination_qty", "lamination_wastage", "lamination_net_qty", "uv_film", "uv_gum", "lamination_status", "lamination_remarks"),
+    "aqua": ("aqua_qty", "aqua_wastage", "aqua_net_qty", "aqua", "aqua_status", "aqua_remarks"),
+    "punching": ("punching_qty", "punching_wastage", "punching_net_qty", "punching_status", "punching_remarks"),
+    "pasting": ("pasting_qty", "pasting_wastage", "pasting_net_qty", "pasting_status", "pasting_remarks"),
+    "slitting": ("slitting_qty", "slitting_wastage", "slitting_net_qty", "slitting_status", "slitting_remarks"),
+    "coating": ("coating_qty", "coating_wastage", "coating_net_qty", "coating_type", "thinner", "coating_status", "coating_remarks"),
+    "final_cutting": ("final_cutting_wastage", "final_qty", "ready_qty", "final_cutting_status", "final_cutting_remarks"),
+    "packing": ("packing_qty", "packing_bundles", "packing_boxes", "packing_status", "packing_remarks"),
+    "transport": ("transporter", "tempo", "transport_address", "transport_status", "transport_remarks"),
 }
 
 
@@ -251,6 +252,18 @@ class PrintJobUpdate(BaseModel):
     final_cutting_status: str | None = Field(default=None, max_length=20)
     packing_status: str | None = Field(default=None, max_length=20)
     transport_status: str | None = Field(default=None, max_length=20)
+    # Per-stage operator remarks
+    printing_remarks: str | None = Field(default=None, max_length=2000)
+    uv_remarks: str | None = Field(default=None, max_length=2000)
+    lamination_remarks: str | None = Field(default=None, max_length=2000)
+    aqua_remarks: str | None = Field(default=None, max_length=2000)
+    punching_remarks: str | None = Field(default=None, max_length=2000)
+    pasting_remarks: str | None = Field(default=None, max_length=2000)
+    slitting_remarks: str | None = Field(default=None, max_length=2000)
+    coating_remarks: str | None = Field(default=None, max_length=2000)
+    final_cutting_remarks: str | None = Field(default=None, max_length=2000)
+    packing_remarks: str | None = Field(default=None, max_length=2000)
+    transport_remarks: str | None = Field(default=None, max_length=2000)
     materials: list[JobMaterialAllocationCreate] | None = None
     # Values the client loaded before editing; enables the three-way merge in services.merge.
     base: dict[str, Any] | None = None
@@ -375,6 +388,17 @@ class PrintJobOut(BaseModel):
     final_cutting_status: str = "pending"
     packing_status: str = "pending"
     transport_status: str = "pending"
+    printing_remarks: str | None = None
+    uv_remarks: str | None = None
+    lamination_remarks: str | None = None
+    aqua_remarks: str | None = None
+    punching_remarks: str | None = None
+    pasting_remarks: str | None = None
+    slitting_remarks: str | None = None
+    coating_remarks: str | None = None
+    final_cutting_remarks: str | None = None
+    packing_remarks: str | None = None
+    transport_remarks: str | None = None
     completed_at: datetime | None = None
     created_at: datetime
     materials: list[JobMaterialAllocationOut] = []

@@ -174,6 +174,7 @@ def job_fields(order: Order) -> dict[str, Any]:
         data[name] = getattr(order, name)
     for sec in PRODUCTION_SECTIONS:
         data[f"{sec}_status"] = section_status(order, sec)
+        data[f"{sec}_remarks"] = getattr(order, f"{sec}_remarks")
     return data
 
 

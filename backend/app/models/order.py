@@ -190,6 +190,19 @@ class Order(Base):
     packing_status: Mapped[str] = mapped_column(String(20), nullable=False, default=SectionStatus.PENDING, server_default="pending")
     transport_status: Mapped[str] = mapped_column(String(20), nullable=False, default=SectionStatus.PENDING, server_default="pending")
 
+    # ── Production: operator remarks, one per stage ──
+    printing_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    uv_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lamination_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    aqua_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    punching_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pasting_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    slitting_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    coating_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    final_cutting_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    packing_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transport_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     customer = relationship("Customer", back_populates="orders", lazy="selectin")
     supplier = relationship("Supplier", back_populates="orders", lazy="selectin")
     assigned_user = relationship("User", foreign_keys=[assigned_to], lazy="selectin")

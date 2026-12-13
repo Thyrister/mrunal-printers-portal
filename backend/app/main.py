@@ -17,7 +17,7 @@ from app.config import settings
 from app.core.errors import DomainError
 from app.core.logging import RequestContextMiddleware, setup_logging
 from app.database import async_session
-from app.services import startup
+from app.services import notifier, startup
 
 from app.api.access import router as access_router
 from app.api.auth import router as auth_router, limiter as auth_limiter
@@ -36,6 +36,7 @@ from app.api.cost_calculator import router as cost_calculator_router
 from app.api.public import router as public_router
 from app.api.google_forms import router as google_forms_router
 from app.api.reports import router as reports_router
+from app.api.day_end import router as day_end_router
 
 setup_logging(settings.LOG_FORMAT, settings.LOG_LEVEL)
 logger = logging.getLogger(__name__)
@@ -72,11 +73,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 async def lifespan(app: FastAPI):
     logger.info("Starting Mrunal Printers Portal (%s)", settings.ENVIRONMENT)
     await startup.seed()
-    overdue = asyncio.create_task(startup.overdue_loop())
+    notifications = asyncio.create_task(notifier.notifier_loop())
     yield
-    overdue.cancel()
+    notifications.cancel()
     with contextlib.suppress(asyncio.CancelledError):
-        await overdue
+        await notifications
     logger.info("Shutting down")
 
 
@@ -142,7 +143,7 @@ for router in (
     auth_router, access_router, customers_router, suppliers_router, orders_router, jobs_router,
     inventory_router, dashboard_router, settings_router, notifications_router,
     billing_router, attachments_router, activity_logs_router, cost_calculator_router,
-    public_router, google_forms_router, reports_router,
+    public_router, google_forms_router, reports_router, day_end_router,
 ):
     app.include_router(router, prefix="/api")
 

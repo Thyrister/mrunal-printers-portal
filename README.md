@@ -76,8 +76,9 @@ gunicorn app.main:app -c gunicorn.conf.py
 
 - Several workers or instances are safe: order/job/invoice numbers come from
   database sequences and counters, edits use optimistic locking (409 on a
-  conflicting save), and startup seeding and the overdue-job check take a
-  Postgres advisory lock so only one worker runs them.
+  conflicting save), and startup seeding and each scheduled notification job
+  (overdue orders, day-end reminders) take a Postgres advisory lock so only
+  one worker runs them.
 - Set `RATE_LIMIT_STORAGE_URI=redis://...` so login rate limits are shared.
 - Attachments are stored on local disk under `UPLOAD_DIR`; mount a persistent
   volume there. They are served only through the signed-in download endpoint.
@@ -166,6 +167,43 @@ cards**. When they complete their stage the card moves to the next stage and
 leaves their list. Someone with no stages sees nothing. They can also read the
 order behind a job card they may open, but not other orders.
 
+Every stage has a **Remarks** box for its operator, saved with the job card.
+Quantities and wastage are entered in the stage as before; material
+consumption is not (see below).
+
+### Day-end inputs and notifications
+
+Material used (printing ink C/M/Y/K and special inks in Kg; Gloss/Matt UV and
+Drip, OGR, Chemical and Thinner in Ltr; lamination Film and Gum in Kg) is
+entered once a day instead of in the stage tabs:
+
+* **My Work → Day-End Inputs** lists every job card stage the signed-in user
+  worked on that day (started, saved, completed or reopened it themselves),
+  with an amount box for each material that stage uses. OGR shows only on jobs
+  with OGR ticked; Thinner only for solvent based coating. **Hand in my day**
+  saves it; it can be corrected later and past days can be opened with the
+  date picker. Only your own work is accepted.
+* Each person's amounts are kept per day, job card and stage
+  (`daily_stage_inputs`). The job card's consumption fields show the total
+  over all days and people, and the change is in its update log. Work reports
+  count material on the day it was entered; stages finished before day-end
+  inputs existed keep the figures typed in at completion.
+* **The notification service** (`app/services/notifier.py`) wakes every
+  `NOTIFIER_INTERVAL_MINUTES` (default 5) in each worker and runs the jobs
+  that are due, each under its own advisory lock: overdue orders (admins,
+  every `OVERDUE_CHECK_INTERVAL_MINUTES`) and day-end reminders. After the
+  closing time (**Settings → Working Day**, default 7:00 PM in
+  `BUSINESS_TIMEZONE`) everyone who worked on production that day gets one
+  "Day-end inputs" notification linking to that day's form; it is marked read
+  when they hand the day in (`operator_days` tracks this). To add another
+  scheduled notification, write a job function and add a `ScheduledJob`.
+* **My Work → Notifications** lists your notifications (all / unread, mark
+  read, open the link); the bell in the header shows the same with a count.
+
+Upgrading: migration 042 adds the remarks columns, `daily_stage_inputs` and
+`operator_days`. Existing job cards keep their typed material figures until
+day-end amounts are entered for that stage.
+
 Upgrading: migration 039 adds `role_permissions`. Existing managers lose the
 dashboard, billing, cost calculator, activity logs and money views until an
 admin grants them back.
@@ -176,8 +214,8 @@ admin grants them back.
 default) shows what each person did in a day, ISO week, month or
 financial-year quarter: job cards worked on, stages completed, stages later
 reopened (rework), sheets in, net output, wastage, time per stage, sheets per
-hour, active days, office actions, and the raw material each operator recorded
-at their stage (ink, UV, film, gum, chemical, thinner). Click a person for
+hour, active days, office actions, and the raw material each operator used
+(ink, UV, film, gum, chemical, thinner) from their day-end inputs. Click a person for
 their stage breakdown, material totals, jobs, day-by-day chart and every
 entry. The table can be downloaded as CSV.
 

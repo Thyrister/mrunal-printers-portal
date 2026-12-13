@@ -160,3 +160,46 @@ export function normalizeFinishes(next: string[] = [], prev: string[] = []): str
   const added = picked.find((v) => !prev.includes(v)) ?? picked[picked.length - 1];
   return next.filter((v) => !EXCLUSIVE_FINISHES.includes(v) || v === added);
 }
+
+export interface StageMaterial {
+  field: string;
+  label: string;
+  unit: string | null;
+}
+
+// What each stage's operators enter at the end of the day (mirrors the
+// server's STAGE_MATERIALS and day_end_materials).
+const STAGE_MATERIALS: Partial<Record<ProductionSection, StageMaterial[]>> = {
+  printing: [
+    { field: 'ink_c', label: 'Ink C', unit: 'Kg' },
+    { field: 'ink_m', label: 'Ink M', unit: 'Kg' },
+    { field: 'ink_y', label: 'Ink Y', unit: 'Kg' },
+    { field: 'ink_k', label: 'Ink K', unit: 'Kg' },
+    { field: 'ink_sp1', label: 'Special ink 1', unit: 'Kg' },
+    { field: 'ink_sp2', label: 'Special ink 2', unit: 'Kg' },
+    { field: 'ink_sp3', label: 'Special ink 3', unit: 'Kg' },
+    { field: 'ink_sp4', label: 'Special ink 4', unit: 'Kg' },
+  ],
+  uv: [
+    { field: 'gloss_uv', label: 'Gloss UV', unit: 'Ltr' },
+    { field: 'matt_uv', label: 'Matt UV', unit: 'Ltr' },
+    { field: 'drip', label: 'Drip', unit: 'Ltr' },
+  ],
+  lamination: [
+    { field: 'uv_film', label: 'Film', unit: 'Kg' },
+    { field: 'uv_gum', label: 'Gum', unit: 'Kg' },
+  ],
+  aqua: [{ field: 'aqua', label: 'Chemical', unit: 'Ltr' }],
+  coating: [{ field: 'thinner', label: 'Thinner', unit: 'Ltr' }],
+};
+const OGR: StageMaterial = { field: 'food_grade', label: 'OGR (Food Grade)', unit: 'Ltr' };
+
+export const dayEndMaterials = (
+  section: ProductionSection,
+  surfaceFinishing: string[],
+  needsThinner: boolean,
+): StageMaterial[] => {
+  const items = [...(STAGE_MATERIALS[section] ?? [])];
+  if (['uv', 'lamination', 'aqua'].includes(section) && surfaceFinishing.includes('ogr')) items.push(OGR);
+  return section === 'coating' && !needsThinner ? [] : items;
+};

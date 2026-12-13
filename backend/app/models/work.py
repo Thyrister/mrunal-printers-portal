@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -45,3 +45,42 @@ class StageWorkEntry(Base):
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
+
+
+class DailyStageInput(Base):
+    """Material an operator used on one stage of one job card on one working day,
+    entered at the end of that day. The job card's consumption fields hold the
+    total of these rows."""
+
+    __tablename__ = "daily_stage_inputs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "work_date", "order_id", "stage", name="uq_daily_stage_input"),
+        Index("ix_daily_stage_inputs_order_stage", "order_id", "stage"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    user_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    work_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
+    stage: Mapped[str] = mapped_column(String(40), nullable=False)
+    # {field: amount}, e.g. {"ink_c": 1.5, "ink_k": 0.75}. Units are the material's own (domain.work).
+    materials: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class OperatorDay(Base):
+    """One user's working day: when they were asked for their day-end inputs and
+    when they handed them in."""
+
+    __tablename__ = "operator_days"
+    __table_args__ = (UniqueConstraint("user_id", "work_date", name="uq_operator_day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    work_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

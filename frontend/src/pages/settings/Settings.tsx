@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { authApi } from '../../api/auth';
 import { accessApi } from '../../api/access';
 import AccessControl from './AccessControl';
+import WorkingDay from './WorkingDay';
 import { useAuth } from '../../context/AuthContext';
 import type { User, DropdownOption, ProductionSection } from '../../types';
 import { SECTION_LABELS, SECTION_ORDER } from '../../constants/productionSections';
@@ -231,6 +232,11 @@ export default function Settings() {
             key: 'access',
             label: 'Access Control',
             children: <AccessControl />,
+          }] : []),
+          ...(isAdmin ? [{
+            key: 'working-day',
+            label: 'Working Day',
+            children: <WorkingDay />,
           }] : []),
           ...(currentUser?.role === 'super_admin' || currentUser?.role === 'admin' ? [{
             key: 'dropdowns',
