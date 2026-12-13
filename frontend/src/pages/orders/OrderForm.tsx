@@ -13,7 +13,7 @@ import { jobsApi } from '../../api/jobs';
 import { inventoryApi } from '../../api/inventory';
 import { googleFormsApi, type FormLookup, type FormSubmission } from '../../api/googleForms';
 import { SURFACE_FINISHING_OPTIONS } from '../../constants/surfaceFinishing';
-import { NONE_LABEL, NONE_VALUE, hasPrinting, normalizeFinishes, orderChoiceFields, productFlow, surfaceFinishValues } from '../../constants/productionSections';
+import { NONE_LABEL, NONE_VALUE, hasPrinting, normalizeFinishes, orderChoiceFields, productFlow } from '../../constants/productionSections';
 import OrderAttachments from './OrderAttachments';
 import OrderPipeline from '../../components/OrderPipeline';
 import DropdownAutoComplete from '../../components/DropdownAutoComplete';
@@ -217,10 +217,8 @@ export default function OrderForm() {
   const billingOptions: BillingOption[] = Form.useWatch('billing_options', form) || [];
   // Only the choices for stages on this job description's route are asked for.
   const choices = orderChoiceFields(jobDescription);
-  const finishValues = surfaceFinishValues(jobDescription);
-  const surfaceOptions = SURFACE_FINISHING_OPTIONS.filter((o) => !finishValues || finishValues.includes(o.value));
   // HSL Coating is for blister cards; other jobs only show it if it already has a value.
-  const showHslCoating = productFlow(jobDescription) ? choices.includes('hsl_coating') : !!order?.hsl_coating?.length;
+  const showHslCoating = !!productFlow(jobDescription)?.includes('coating') || !!order?.hsl_coating?.length;
   const ups = Form.useWatch('ups', form) || 0;
   const printingChoice: string | undefined = Form.useWatch('printing', form);
   const printsSides = hasPrinting(printingChoice);
@@ -733,14 +731,12 @@ export default function OrderForm() {
               <Form.Item
                 name="surface_finishing"
                 label={<span style={{ fontWeight: 700, fontSize: 16 }}>Surface and Finishing</span>}
-                extra={finishValues
-                  ? 'OGR (Food Grade) can be added.'
-                  : 'Choose one of UV/Drip, Lamination or Aqua. OGR (Food Grade) can be added to any of them.'}
+                extra="Choose one of UV/Drip, Lamination or Aqua. OGR (Food Grade) can be added to any of them."
                 normalize={normalizeFinishes}
                 rules={[{ required: true, type: 'array', min: 1, message: `Select at least one option, or "${NONE_LABEL}"` }]}
               >
                 <Checkbox.Group
-                  options={[...surfaceOptions, { value: NONE_VALUE, label: NONE_LABEL }]}
+                  options={[...SURFACE_FINISHING_OPTIONS, { value: NONE_VALUE, label: NONE_LABEL }]}
                   style={{ fontSize: 15 }}
                 />
               </Form.Item>

@@ -3,9 +3,10 @@ from tests.factories import customer, ok, sale_payload
 
 
 def test_choices_follow_the_stage_route():
-    assert order_choice_fields("Carton") == ("punching", "pasting")
+    every = ("surface_finishing", "punching", "pasting", "hsl_coating")
+    assert order_choice_fields("Box Carton") == every
+    assert order_choice_fields("Job Work") == every
     assert order_choice_fields("Blister Card") == ("surface_finishing", "punching", "slitting", "hsl_coating")
-    assert set(order_choice_fields("Job Work")) == {"surface_finishing", "punching", "pasting", "hsl_coating"}
 
 
 async def test_blister_card_order_needs_no_pasting(admin):
@@ -29,12 +30,13 @@ async def test_blister_card_order_needs_a_slitting_choice(admin):
     assert carton["slitting"] == []
 
 
-async def test_carton_order_needs_no_surface_finishing(admin):
+async def test_carton_order_keeps_every_choice(admin):
     c = await customer(admin)
-    payload = {**sale_payload(c["id"]), "job_description": "Box Carton", "surface_finishing": [], "hsl_coating": ["x"]}
+    payload = {**sale_payload(c["id"]), "job_description": "Box Carton"}
     created = ok(await admin.post("/orders", json=payload), 201)
-    assert created["surface_finishing"] == [] and created["hsl_coating"] == []
-    ok(await admin.post("/orders", json={**payload, "pasting": []}), 400)  # carton still needs Pasting
+    assert created["surface_finishing"] == ["lamination"] and created["hsl_coating"] == ["Water Based"]
+    ok(await admin.post("/orders", json={**payload, "surface_finishing": []}), 400)
+    ok(await admin.post("/orders", json={**payload, "pasting": []}), 400)
 
 
 async def test_other_jobs_still_need_every_choice(admin):

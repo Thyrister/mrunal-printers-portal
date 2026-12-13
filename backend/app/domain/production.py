@@ -111,29 +111,17 @@ def product_flow(job_description: str | None) -> tuple[str, ...] | None:
     return None
 
 
-SURFACE_SECTIONS = ("uv", "lamination", "aqua")
-
-
 def order_choice_fields(job_description: str | None) -> tuple[str, ...]:
     """The production choices a sales order asks for, given its job description.
-    A carton or blister card follows a fixed route, so only the choices for stages
-    on that route apply (a blister card has no Pasting, a carton no Surface and
-    Finishing). Any other job keeps all of them. HSL Coating goes with the
-    Coating stage."""
+    Every job has Surface and Finishing, Punching, Pasting and HSL Coating, except
+    that a route without Pasting (a blister card) has no Pasting choice, and only
+    a route with Slitting (a blister card) has a Slitting choice."""
     flow = product_flow(job_description)
-    if flow is None:
-        return ("surface_finishing", "punching", "pasting", "hsl_coating")  # Slitting: only on a blister card's route
-    fields = []
-    if any(s in flow for s in SURFACE_SECTIONS):
-        fields.append("surface_finishing")
-    if "punching" in flow:
-        fields.append("punching")
-    if "pasting" in flow:
-        fields.append("pasting")
-    if "slitting" in flow:
-        fields.append("slitting")
-    if "coating" in flow:
-        fields.append("hsl_coating")
+    fields = ["surface_finishing", "punching", "pasting", "hsl_coating"]
+    if flow is not None and "pasting" not in flow:
+        fields.remove("pasting")
+    if flow is not None and "slitting" in flow:
+        fields.insert(fields.index("hsl_coating"), "slitting")
     return tuple(fields)
 
 
